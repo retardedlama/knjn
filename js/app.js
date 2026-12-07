@@ -1516,16 +1516,17 @@ const getFx = () =>
         area: r.area || [],
         removed: r.removed || [],
         moved: r.moved || [],
-        freeze: (r.freeze || []).map(f => f.sq),
-        shields: (r.shields || []).map(f => f.sq),
+        freeze: r.freeze || [],
+        shields: r.shields || [],
         converted: r.converted || [],
         transformed: r.transformed || [],
         marks: [r.mark && r.mark.sq, r.burn && r.burn.sq, r.command, r.temp && r.temp.sq].filter(Boolean),
       };
     }
     return {
-      frozen: G.frozen.map(f => f.sq),
-      shields: G.shields.map(f => f.sq),
+      frozen: G.frozen.map(f => ({ sq: f.sq, kind: f.kind })),
+      shields: G.shields.map(f => ({ sq: f.sq, kind: f.kind })),
+      command: G.command,
       globalShield: G.globalShield > 0,
       own,
       burning: G.burning.map(f => f.sq),
@@ -1580,6 +1581,9 @@ function illRemap(moved = [], removed = [], converted = []) {
   G.temps = fix(G.temps);
 }
 
+// the square of the captured piece (en passant takes a pawn beside the destination)
+const capturedSquare = m => (!m.captured ? [] : m.flags && m.flags.includes('e') ? [m.to[0] + m.from[1]] : [m.to]);
+
 function castleRookMove(m) {
   if (!m.flags || !(m.flags.includes('k') || m.flags.includes('q'))) return [];
   const r = m.color === 'w' ? '1' : '8';
@@ -1597,7 +1601,7 @@ function illMove(m) {
   S.moves = S.moves.slice(0, S.ply).concat(m);
   S.ply = S.moves.length;
   playMoveSound(m);
-  illRemap([[m.from, m.to], ...castleRookMove(m)], m.captured ? [m.to] : []);
+  illRemap([[m.from, m.to], ...castleRookMove(m)], capturedSquare(m));
   G.energy = Math.min(ILL_MAX_ENERGY, G.energy + 1 + (m.captured ? CAPTURE_ENERGY[m.captured] : 0));
   G.last = null;
   G.vision = null;
@@ -1651,7 +1655,7 @@ function illEngineTurn() {
         S.moves = S.moves.concat(m);
         S.ply = S.moves.length;
         playMoveSound(m);
-        illRemap([[m.from, m.to], ...castleRookMove(m)], m.captured ? [m.to] : []);
+        illRemap([[m.from, m.to], ...castleRookMove(m)], capturedSquare(m));
       }
       illAfterEngine(triggered);
       illCheckOver();
@@ -1909,7 +1913,7 @@ function illResolve(key, picks) {
   G.used[key] = (G.used[key] || 0) + 1;
   if (p.cd) G.cd[key] = p.cd;
   G.vision = null;
-  const fxData = { ...r, king: new Chess(fen).findPiece({ type: 'k', color: G.c })[0], color: G.c, freeze: (r.freeze || []).map(f => f.sq), shields: (r.shields || []).map(f => f.sq) };
+  const fxData = { ...r, king: new Chess(fen).findPiece({ type: 'k', color: G.c })[0], color: G.c, freezeSq: (r.freeze || []).map(f => f.sq) };
   if (r.extraMoves) {
     G.timeStop = r.extraMoves;
     $('boardWrap').classList.add('fx-timestop');
@@ -2665,7 +2669,7 @@ async function boot() {
   $('search').placeholder = `Search ${S.book.openings.length.toLocaleString()} openings…`;
   renderSide();
   if (!applyHash()) render();
-  window.__trainer = { S, book: S.book, selectOpening, setMode };
+  window.__trainer = { S, book: S.book, selectOpening, setMode, render };
 }
 
 // ---------------------------------------------------------------- install (PWA)

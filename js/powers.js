@@ -330,8 +330,31 @@ function validate(newFen, color) {
 
 // ---------------------------------------------------------------- targets
 
-/** Squares the player may tap for the next step of a power. */
+/**
+ * Squares the player may tap for the next step of a power. Only squares that
+ * lead to a valid result are offered (no illegal positions, no exposed king).
+ */
+const targetCache = new Map();
 export function targets(key, fen, color, picks = []) {
+  const id = [key, fen, color, ...picks].join('|');
+  if (targetCache.has(id)) return targetCache.get(id);
+  const steps = POWER[key].steps.length;
+  const works = list => {
+    try {
+      return !applyPower(key, fen, color, list).error;
+    } catch (e) {
+      return false;
+    }
+  };
+  let list = rawTargets(key, fen, color, picks);
+  if (picks.length === steps - 1) list = list.filter(s => works([...picks, s]));
+  else if (picks.length === steps - 2) list = list.filter(s => rawTargets(key, fen, color, [...picks, s]).some(t => works([...picks, s, t])));
+  if (targetCache.size > 200) targetCache.clear();
+  targetCache.set(id, list);
+  return list;
+}
+
+function rawTargets(key, fen, color, picks = []) {
   const chess = new Chess(fen);
   const step = POWER[key].steps[picks.length];
   const own = ALL.filter(s => isOwn(chess, s, color));
@@ -463,7 +486,7 @@ export function applyPower(key, fen, color, picks = []) {
     case 'observe':
       return free({ observe: true, text: 'you see the next moves' });
     case 'haki':
-      return free({ to: picks[0], area: [picks[0]], shields: [{ sq: picks[0], turns: 2 }], text: `the ${pName(picks[0])} on ${picks[0]} is hardened for 2 turns` });
+      return free({ to: picks[0], area: [picks[0]], shields: [{ sq: picks[0], turns: 2, kind: 'haki' }], text: `the ${pName(picks[0])} on ${picks[0]} is hardened for 2 turns` });
     case 'infinity': {
       const k = kingOf(chess, color);
       return free({ to: k, area: around(k), aura: 2, text: 'nothing can approach your king for 2 turns' });
@@ -471,7 +494,7 @@ export function applyPower(key, fen, color, picks = []) {
     case 'susanoo': {
       const k = kingOf(chess, color);
       const list = around(k).filter(s => isOwn(chess, s, color));
-      return free({ to: k, area: list, shields: list.map(sq => ({ sq, turns: 2 })), text: `${list.length} pieces around your king are protected for 2 turns` });
+      return free({ to: k, area: list, shields: list.map(sq => ({ sq, turns: 2, kind: 'susanoo' })), text: `${list.length} pieces around your king are protected for 2 turns` });
     }
     case 'ultra': {
       const own = ALL.filter(s => isOwn(chess, s, color));
@@ -516,7 +539,7 @@ export function applyPower(key, fen, color, picks = []) {
       r.to = picks[0];
       const t = chess.get(r.to).type;
       const turns = t === 'q' ? 1 : t === 'r' ? 2 : 3;
-      r.freeze = [{ sq: r.to, turns }];
+      r.freeze = [{ sq: r.to, turns, kind: 'speech' }];
       r.area = [r.to];
       r.text = `the ${NAME[t]} on ${r.to} can’t move for ${turns} turn${turns === 1 ? '' : 's'}`;
       break;
@@ -657,8 +680,8 @@ export function applyPower(key, fen, color, picks = []) {
     case 'domain':
       r.to = picks[0];
       r.area = area(r.to, 1);
-      r.freeze = r.area.filter(s => isEnemy(chess, s, color)).map(sq => ({ sq, turns: 2 }));
-      r.text = `${r.freeze.length} enemy piece${r.freeze.length === 1 ? ' is' : 's are'} frozen for 2 turns`;
+      r.freeze = r.area.filter(s => isEnemy(chess, s, color)).map(sq => ({ sq, turns: 2, kind: 'void' }));
+      r.text = `${r.freeze.length} enemy piece${r.freeze.length === 1 ? ' is' : 's are'} paralysed in the void for 2 turns`;
       break;
     case 'kamui': {
       r.to = picks[0];
@@ -699,7 +722,7 @@ export function applyPower(key, fen, color, picks = []) {
     case 'iceage':
       r.to = picks[0];
       r.area = ALL.filter(s => s[0] === r.to[0] || s[1] === r.to[1]);
-      r.freeze = r.area.filter(s => isEnemy(chess, s, color)).map(sq => ({ sq, turns: 2 }));
+      r.freeze = r.area.filter(s => isEnemy(chess, s, color)).map(sq => ({ sq, turns: 2, kind: 'ice' }));
       r.text = `${r.freeze.length} enemy pieces are frozen solid for 2 turns`;
       break;
     case 'chibaku': {
@@ -718,7 +741,7 @@ export function applyPower(key, fen, color, picks = []) {
           trapped.push(dest);
         } else trapped.push(s);
       }
-      r.freeze = trapped.map(sq => ({ sq, turns: 2 }));
+      r.freeze = trapped.map(sq => ({ sq, turns: 2, kind: 'rock' }));
       r.text = `${trapped.length} enemy pieces pulled in and trapped for 2 turns`;
       break;
     }
@@ -745,7 +768,7 @@ export function applyPower(key, fen, color, picks = []) {
     case 'tsukuyomi': {
       const turns = key === 'conqueror' ? 1 : 2;
       r.area = ALL.filter(s => isEnemy(chess, s, color));
-      r.freeze = r.area.map(sq => ({ sq, turns }));
+      r.freeze = r.area.map(sq => ({ sq, turns, kind: key === 'conqueror' ? 'paralysis' : 'dream' }));
       r.text = `only their king can move for ${turns} turn${turns === 1 ? '' : 's'}`;
       break;
     }
