@@ -1,4 +1,5 @@
-// "Illegal" mode: 42 rule-breaking powers inspired by anime fights, balanced
+// "Illegal" mode: rule-breaking powers inspired by anime fights (plus one troll
+// move), balanced
 // by cost, cooldown, uses per game, range and which pieces they can affect.
 // Every power can be dry-run (applyPower is pure), so the app can preview
 // exactly what will happen before the player confirms.
@@ -40,6 +41,7 @@ export const SERIES = {
   dn: { name: 'Death Note', color: '#9aa0a6' },
   aot: { name: 'Attack on Titan', color: '#b5894f' },
   geass: { name: 'Code Geass', color: '#e0213f' },
+  troll: { name: 'Troll move', color: '#c98a3c' },
 };
 
 export const TIERS = [
@@ -47,6 +49,7 @@ export const TIERS = [
   { id: 2, name: 'Strong', range: '6–10⚡' },
   { id: 3, name: 'Super', range: '11–15⚡' },
   { id: 4, name: 'Ultimate', range: '16–20⚡' },
+  { id: 5, name: 'Troll', range: '30⚡' },
 ];
 
 // cd = cooldown in turns after use · uses = per game (omitted = unlimited)
@@ -140,11 +143,26 @@ export const POWERS = [
     desc: 'Domain Expansion: everything in the 5×5 area is sliced apart.', rules: ['5×5 area', 'Hits your pieces too', 'Kings survive', 'Once per game'] },
   { key: 'tsukuyomi', tier: 4, name: 'Infinite Tsukuyomi', series: 'naruto', cost: 20, uses: 1, steps: [],
     desc: 'The whole enemy army falls into a dream: only their king can move.', rules: ['2 turns', 'Once per game'] },
+
+  // ---------- tier 5 · troll
+  { key: 'trojan', tier: 5, name: 'Trojan Horse', series: 'troll', cost: 30, uses: 1, steps: ['gate'],
+    desc: 'Leave a giant 4×4 wooden horse at their gates. Its door is a knight on their back two ranks. If Stockfish takes the bait, soldiers burst out: every enemy pawn in the 5×5 area dies and your pawns pop out all around it.',
+    rules: ['Door on their back 2 ranks', 'The horse can’t move', 'Bursts when captured', 'Once per game'] },
 ];
 
 export const POWER = Object.fromEntries(POWERS.map(p => [p.key, p]));
 
 // ---------------------------------------------------------------- helpers
+
+/** The 4×4 block the Trojan Horse stands on: 4 files around its door, the enemy's back 4 ranks. */
+export function trojanBox(door, color) {
+  const back = color === 'w' ? 8 : 1;
+  const step = color === 'w' ? -1 : 1;
+  const f0 = Math.max(0, Math.min(4, FILES.indexOf(door[0]) - 1));
+  const out = [];
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) out.push(FILES[f0 + i] + (back + step * j));
+  return out;
+}
 
 const at = (chess, sq) => chess.get(sq) || null;
 const isOwn = (chess, sq, color) => !!at(chess, sq) && at(chess, sq).color === color;
@@ -435,6 +453,8 @@ function rawTargets(key, fen, color, picks = []) {
       });
     case 'spiritbomb':
       return ALL.filter(s => area(s, 1).some(a => isEnemy(chess, a, color)));
+    case 'trojan':
+      return ALL.filter(s => !at(chess, s) && relRank(s, color) >= 7);
     default:
       return [];
   }
@@ -804,6 +824,13 @@ export function applyPower(key, fen, color, picks = []) {
       r.text = `${r.removed.length} pieces were sliced apart`;
       break;
     }
+    case 'trojan':
+      r.to = picks[0];
+      chess.put({ type: 'n', color }, r.to);
+      r.trojan = { sq: r.to };
+      r.area = trojanBox(r.to, color);
+      r.text = `a giant wooden horse stands at their gates (door on ${r.to}). If Stockfish takes it, it bursts open`;
+      break;
     default:
       return { error: 'Unknown power.' };
   }
@@ -822,7 +849,18 @@ export function resolveDelayed(kind, fen, color, data) {
   const chess = new Chess(fen);
   let removed = [];
   let placed = false;
-  if (kind === 'burn' || kind === 'explode') removed = removeSafely(chess, [data.sq], other(color));
+  const spawned = [];
+  if (kind === 'trojan') {
+    // soldiers burst out: enemy pawns in the 5x5 area die, then your pawns appear around the door
+    const pawns = area(data.sq, 2).filter(s => isEnemy(chess, s, color, ['p']));
+    removed = removeSafely(chess, pawns, other(color));
+    for (const s of around(data.sq)) {
+      if (chess.get(s) || !pawnOk(s)) continue;
+      chess.put({ type: 'p', color }, s);
+      if (exposed(chess.fen(), other(color))) chess.remove(s);
+      else spawned.push(s);
+    }
+  } else if (kind === 'burn' || kind === 'explode') removed = removeSafely(chess, [data.sq], other(color));
   else if (kind === 'bomb') removed = removeSafely(chess, area(data.sq, 1), other(color));
   else if (kind === 'clone') {
     const q = chess.get(data.sq);
@@ -836,7 +874,7 @@ export function resolveDelayed(kind, fen, color, data) {
   }
   const parts = chess.fen().split(' ');
   const orig = fen.split(' ');
-  return { fen: [parts[0], orig[1], fixCastling(chess, orig[2]), '-', orig[4], orig[5]].join(' '), removed, placed };
+  return { fen: [parts[0], orig[1], fixCastling(chess, orig[2]), '-', orig[4], orig[5]].join(' '), removed, placed, spawned };
 }
 
 /**
