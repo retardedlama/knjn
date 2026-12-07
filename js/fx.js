@@ -745,7 +745,161 @@ export class FxEngine {
         this.particle({ x: x + Math.cos(a) * d, y: cy + Math.sin(a) * d, target: { x, y: cy }, pull: 3, life: 0.9, size: rand(0.05, 0.1) * s, color: pick(['#ffffff', '#9fd6ff']) });
       }
     }
+    if (st.aura) {
+      any = true;
+      const { x, y } = this.pos(st.aura);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 3; i++) {
+        const ph = (t * 0.6 + i / 3) % 1;
+        ctx.globalAlpha = (1 - ph) * 0.6;
+        ctx.strokeStyle = '#8fd8ff';
+        ctx.lineWidth = s * 0.04;
+        ctx.beginPath();
+        ctx.arc(x, y, s * (0.6 + ph * 1.1), 0, TAU);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    for (const sq of st.marks || []) {
+      any = true;
+      const { x, y } = this.pos(sq);
+      const p = 0.5 + 0.5 * Math.sin(t * 6);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.shadowColor = '#ff5fb2';
+      ctx.shadowBlur = s * 0.3;
+      ctx.strokeStyle = `rgba(255,110,190,${0.6 + p * 0.4})`;
+      ctx.lineWidth = s * 0.05;
+      ctx.beginPath();
+      ctx.arc(x + s * 0.3, y - s * 0.3, s * 0.13, 0, TAU);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x + s * 0.38, y - s * 0.4);
+      ctx.lineTo(x + s * 0.46, y - s * 0.48);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const sq of st.temps || []) {
+      any = true;
+      const { x, y } = this.pos(sq);
+      ctx.save();
+      ctx.setLineDash([s * 0.08, s * 0.06]);
+      ctx.lineDashOffset = -t * s * 0.4;
+      ctx.strokeStyle = 'rgba(210,210,230,0.8)';
+      ctx.lineWidth = s * 0.035;
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.44, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+    for (const b of st.banished || []) {
+      any = true;
+      const { x, y } = this.pos(b.sq);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(t * 2);
+      ctx.globalAlpha = 0.7;
+      ctx.strokeStyle = '#a07cff';
+      ctx.lineWidth = s * 0.04;
+      for (let i = 0; i < 3; i++) {
+        ctx.rotate(TAU / 3);
+        ctx.beginPath();
+        ctx.arc(0, 0, s * 0.3, 0, Math.PI * 0.8);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (st.preview) {
+      any = true;
+      this.drawPreview(ctx, st.preview, t);
+    }
     return any;
+  }
+
+  drawPreview(ctx, pv, t) {
+    const s = this.s;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 5);
+    ctx.save();
+    for (const sq of pv.area || []) {
+      const { x, y } = this.pos(sq);
+      ctx.fillStyle = pv.color + '38';
+      ctx.fillRect(x - s / 2, y - s / 2, s, s);
+      ctx.strokeStyle = pv.color;
+      ctx.globalAlpha = 0.45 + pulse * 0.4;
+      ctx.lineWidth = Math.max(1, s * 0.025);
+      ctx.strokeRect(x - s / 2 + 1, y - s / 2 + 1, s - 2, s - 2);
+      ctx.globalAlpha = 1;
+    }
+    const X = (sq, color) => {
+      const { x, y } = this.pos(sq);
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = s * 0.2;
+      ctx.lineWidth = s * 0.09;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x - s * 0.28, y - s * 0.28);
+      ctx.lineTo(x + s * 0.28, y + s * 0.28);
+      ctx.moveTo(x + s * 0.28, y - s * 0.28);
+      ctx.lineTo(x - s * 0.28, y + s * 0.28);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    };
+    (pv.removed || []).forEach(sq => X(sq, '#ff2d3d'));
+    for (const [a, b] of pv.moved || []) {
+      const A = this.pos(a);
+      const B = this.pos(b);
+      const ang = Math.atan2(B.y - A.y, B.x - A.x);
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = s * 0.15;
+      ctx.lineWidth = s * 0.07;
+      ctx.beginPath();
+      ctx.moveTo(A.x, A.y);
+      ctx.lineTo(B.x - Math.cos(ang) * s * 0.2, B.y - Math.sin(ang) * s * 0.2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(B.x, B.y);
+      ctx.lineTo(B.x - Math.cos(ang - 0.5) * s * 0.3, B.y - Math.sin(ang - 0.5) * s * 0.3);
+      ctx.lineTo(B.x - Math.cos(ang + 0.5) * s * 0.3, B.y - Math.sin(ang + 0.5) * s * 0.3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    for (const sq of pv.freeze || []) {
+      const { x, y } = this.pos(sq);
+      ctx.strokeStyle = '#8fe3ff';
+      ctx.lineWidth = s * 0.06;
+      ctx.beginPath();
+      ctx.roundRect(x - s * 0.42, y - s * 0.42, s * 0.84, s * 0.84, s * 0.1);
+      ctx.stroke();
+    }
+    for (const sq of pv.shields || []) {
+      const { x, y } = this.pos(sq);
+      ctx.strokeStyle = '#ffc531';
+      ctx.lineWidth = s * 0.06;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + Math.PI / 6;
+        ctx.lineTo(x + Math.cos(a) * s * 0.48, y + Math.sin(a) * s * 0.48);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+    for (const sq of [...(pv.converted || []), ...(pv.transformed || []), ...(pv.marks || [])]) {
+      const { x, y } = this.pos(sq);
+      ctx.strokeStyle = pv.color;
+      ctx.lineWidth = s * 0.07;
+      ctx.setLineDash([s * 0.1, s * 0.07]);
+      ctx.lineDashOffset = -t * s * 0.5;
+      ctx.beginPath();
+      ctx.arc(x, y, s * 0.44, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- powers
@@ -1065,14 +1219,6 @@ export class FxEngine {
         this.shake();
         break;
       }
-      case 'wish': {
-        const p = P(d.to);
-        this.flash('rgba(0,10,0,1)', { dur: 1.6, alpha: 0.5, add: false });
-        this.dragon(p.x, p.y);
-        this.orb(p.x, p.y, { r: 0.7, color: '#ffcf3a', core: '#ffffff', dur: 1.4, delay: 1 });
-        this.burst(p.x, p.y, ['#ffcf3a', '#ffffff', '#3ddc84'], 30, 1.3, { delay: 1.2 });
-        break;
-      }
       case 'domain': {
         const p = P(d.to);
         const stars = Array.from({ length: 140 }, () => ({ a: rand(0, TAU), r: rand(0, 1), v: rand(0.3, 1.2) }));
@@ -1317,6 +1463,194 @@ export class FxEngine {
         this.burst(p.x, p.y, ['#8a1cff', '#ff2a6a'], 16, 0.8);
         break;
       }
+      case 'observe': {
+        for (let i = 0; i < 4; i++) this.ring(kingP.x, kingP.y, { r0: 0.4, r1: 9, color: '#9fd6ff', width: 0.03, delay: i * 0.2, dur: 1.1 });
+        this.vignette('rgba(10,30,60,0.9)', { dur: 1.2, alpha: 0.6 });
+        break;
+      }
+      case 'flashstep': {
+        const a = P(d.from);
+        const b = P(d.to);
+        for (let i = 0; i < 5; i++) {
+          const k = i / 5;
+          const x = a.x + (b.x - a.x) * k;
+          const y = a.y + (b.y - a.y) * k;
+          this.add((ctx, t, kk) => {
+            ctx.globalAlpha = (1 - kk) * 0.6 * (1 - k * 0.5);
+            ctx.fillStyle = '#e8f0ff';
+            ctx.beginPath();
+            ctx.ellipse(x, y, s * 0.25, s * 0.38, 0, 0, TAU);
+            ctx.fill();
+          }, 0.45, i * 0.03);
+        }
+        this.add((ctx, t, k) => {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 1 - k;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = s * 0.06;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }, 0.3);
+        this.burst(b.x, b.y, ['#ffffff', '#cfe0ff'], 10, 0.6, { shape: 'spark' });
+        break;
+      }
+      case 'geass': {
+        const p = P(d.to);
+        this.vignette('rgba(120,0,20,0.9)', { dur: 1.3, alpha: 0.5 });
+        this.add((ctx, t, k) => {
+          // the winged Geass sigil
+          const sc = s * 0.55 * ease.back(clamp01(k / 0.25));
+          ctx.translate(p.x, p.y);
+          ctx.globalAlpha = k > 0.8 ? 1 - (k - 0.8) / 0.2 : 1;
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.fillStyle = '#ff2a4a';
+          ctx.shadowColor = '#ff2a4a';
+          ctx.shadowBlur = s * 0.5;
+          ctx.beginPath();
+          ctx.moveTo(0, sc * 0.55);
+          ctx.quadraticCurveTo(-sc * 0.2, 0, -sc * 1.2, -sc * 0.55);
+          ctx.quadraticCurveTo(-sc * 0.5, -sc * 0.15, -sc * 0.12, -sc * 0.1);
+          ctx.lineTo(0, -sc * 0.5);
+          ctx.lineTo(sc * 0.12, -sc * 0.1);
+          ctx.quadraticCurveTo(sc * 0.5, -sc * 0.15, sc * 1.2, -sc * 0.55);
+          ctx.quadraticCurveTo(sc * 0.2, 0, 0, sc * 0.55);
+          ctx.fill();
+        }, 1.4);
+        this.ring(p.x, p.y, { r1: 2.4, color: '#ff2a4a', delay: 0.3 });
+        break;
+      }
+      case 'infinity': {
+        const p = kingP;
+        this.add((ctx, t, k) => {
+          const R = s * 1.6 * ease.out(clamp01(k / 0.4));
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = k > 0.75 ? 1 - (k - 0.75) / 0.25 : 1;
+          const g = ctx.createRadialGradient(p.x, p.y, R * 0.6, p.x, p.y, R);
+          g.addColorStop(0, 'rgba(120,200,255,0)');
+          g.addColorStop(0.85, 'rgba(160,220,255,0.35)');
+          g.addColorStop(1, 'rgba(220,245,255,0.9)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, R, 0, TAU);
+          ctx.fill();
+        }, 1.4);
+        for (let i = 0; i < 40; i++) {
+          const a = rand(0, TAU);
+          this.particle({ x: p.x + Math.cos(a) * s * 3, y: p.y + Math.sin(a) * s * 3, vx: -Math.cos(a) * s * 3, vy: -Math.sin(a) * s * 3, drag: 4, life: 0.8, size: rand(0.04, 0.08) * s, color: '#bfe8ff' });
+        }
+        break;
+      }
+      case 'kamehameha': {
+        const a = P(d.from);
+        const b = P(d.to);
+        this.orb(a.x, a.y, { r: 0.35, color: '#3fa8ff', core: '#ffffff', dur: 1.2, grow: 0.5, pulse: 0.2 });
+        for (let i = 0; i < 40; i++) {
+          const an = rand(0, TAU);
+          this.particle({ x: a.x + Math.cos(an) * s * 1.5, y: a.y + Math.sin(an) * s * 1.5, target: a, pull: 4, life: 0.6, size: rand(0.04, 0.08) * s, color: pick(['#9fd6ff', '#ffffff']), delay: rand(0, 0.3) });
+        }
+        this.beam(a.x, a.y, b.x, b.y, { colors: ['#1f6bff', '#5fb6ff', '#ffffff'], width: 0.75, dur: 0.9, delay: 0.6 });
+        setTimeout(() => {
+          this.ring(b.x, b.y, { r1: 2.4, color: '#5fb6ff', width: 0.12 });
+          this.burst(b.x, b.y, ['#ffffff', '#5fb6ff', '#1f6bff'], 30, 1.5);
+          this.shake();
+        }, 760);
+        break;
+      }
+      case 'getsuga': {
+        const p = P(d.to);
+        const y = p.y;
+        this.add((ctx, t, k) => {
+          // black crescent with a red edge sweeping across the rank
+          const x = -s * 2 + (W + s * 4) * ease.inOut(k);
+          ctx.globalAlpha = k > 0.85 ? 1 - (k - 0.85) / 0.15 : 1;
+          ctx.fillStyle = '#0a0004';
+          ctx.shadowColor = '#ff1a3a';
+          ctx.shadowBlur = s * 0.6;
+          ctx.beginPath();
+          ctx.ellipse(x, y, s * 0.9, s * 1.1, 0, -Math.PI / 2, Math.PI / 2);
+          ctx.ellipse(x - s * 0.35, y, s * 0.55, s * 1.0, 0, Math.PI / 2, -Math.PI / 2, true);
+          ctx.fill();
+          ctx.strokeStyle = '#ff2a4a';
+          ctx.lineWidth = s * 0.05;
+          ctx.stroke();
+        }, 0.8);
+        (d.removed || []).forEach(sq => {
+          const q = P(sq);
+          this.burst(q.x, q.y, ['#ff2a4a', '#111111', '#ffffff'], 14, 1, { delay: 0.1 + (q.x / W) * 0.6, shape: 'spark' });
+        });
+        this.shake();
+        break;
+      }
+      case 'killerqueen': {
+        const p = P(d.to);
+        this.ring(p.x, p.y, { r1: 1.5, color: '#ff6fbf', width: 0.07 });
+        this.add((ctx, t, k) => {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 1 - k;
+          ctx.fillStyle = '#ff6fbf';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, s * 0.3 * (1 + k), 0, TAU);
+          ctx.fill();
+        }, 0.6);
+        break;
+      }
+      case 'explode': {
+        const p = P(d.to);
+        this.flash('#ffd2a0', { dur: 0.4, alpha: 0.5 });
+        this.orb(p.x, p.y, { r: 0.9, color: '#ff7a2a', core: '#fff3c0', dur: 0.6, grow: 0.15 });
+        this.ring(p.x, p.y, { r1: 2.6, color: '#ff8a3d', width: 0.12 });
+        this.burst(p.x, p.y, ['#ffb34d', '#ff5a2a', '#ffffff', '#ff6fbf'], 40, 1.6);
+        for (let i = 0; i < 16; i++) this.particle({ x: p.x, y: p.y, vx: rand(-2, 2) * s, vy: rand(-3, -0.5) * s, drag: 2, life: rand(0.8, 1.3), size: rand(0.3, 0.5) * s, size1: 0.8 * s, color: 'rgba(60,50,50,0.7)', shape: 'smoke', add: false, delay: 0.15 });
+        this.shake();
+        break;
+      }
+      case 'titan': {
+        const p = P(d.to);
+        this.bolt(p.x + rand(-0.5, 0.5) * s, -s, p.x, p.y, { core: '#fffbe0', glow: '#ffd23d', width: 0.12, dur: 0.5, rough: 0.12, branches: 3 });
+        this.flash('#fff6d0', { dur: 0.4, alpha: 0.7, delay: 0.05 });
+        setTimeout(() => {
+          for (let i = 0; i < 30; i++) this.particle({ x: p.x + rand(-0.5, 0.5) * s, y: p.y, vx: rand(-1, 1) * s, vy: -s * rand(1, 3), drag: 1.5, life: rand(0.9, 1.5), size: rand(0.3, 0.6) * s, size1: 1 * s, color: 'rgba(245,245,245,0.75)', shape: 'smoke', add: false });
+          this.ring(p.x, p.y, { r1: 2.2, color: '#ffd23d', width: 0.1 });
+          this.shake('fx-quake');
+        }, 120);
+        break;
+      }
+      case 'kamui':
+      case 'kamui-return': {
+        const p = P(d.to);
+        const out = key === 'kamui';
+        this.add((ctx, t, k) => {
+          ctx.translate(p.x, p.y);
+          ctx.rotate((out ? 1 : -1) * t * 10);
+          const R = s * (out ? 0.2 + k * 0.9 : 1.1 - k * 0.9);
+          ctx.globalAlpha = k > 0.8 ? 1 - (k - 0.8) / 0.2 : 1;
+          for (let i = 0; i < 4; i++) {
+            ctx.rotate(TAU / 4);
+            ctx.strokeStyle = i % 2 ? '#2a0f4a' : '#8a5cff';
+            ctx.lineWidth = s * 0.08;
+            ctx.beginPath();
+            ctx.arc(R * 0.3, 0, R * 0.7, 0, Math.PI * 1.1);
+            ctx.stroke();
+          }
+        }, 0.9);
+        for (let i = 0; i < 26; i++) {
+          const a = rand(0, TAU);
+          const R = s * rand(0.8, 1.6);
+          if (out) this.particle({ x: p.x + Math.cos(a) * R, y: p.y + Math.sin(a) * R, target: p, pull: 5, life: 0.7, size: rand(0.04, 0.08) * s, color: pick(['#8a5cff', '#d0bcff']) });
+          else this.particle({ x: p.x, y: p.y, vx: Math.cos(a) * s * 3, vy: Math.sin(a) * s * 3, drag: 4, life: 0.7, size: rand(0.04, 0.08) * s, color: pick(['#8a5cff', '#d0bcff']) });
+        }
+        break;
+      }
+      case 'clone-expire': {
+        const p = P(d.to);
+        for (let i = 0; i < 16; i++) {
+          const a = rand(0, TAU);
+          this.particle({ x: p.x, y: p.y, vx: Math.cos(a) * s * 2, vy: Math.sin(a) * s * 2 - s * 0.6, drag: 3, life: 0.8, size: rand(0.2, 0.35) * s, size1: 0.5 * s, color: 'rgba(225,225,225,0.8)', shape: 'smoke', add: false });
+        }
+        break;
+      }
       case 'chibaku': {
         const p = P(d.to);
         this.add((ctx, t, k) => {
@@ -1343,7 +1677,7 @@ export class FxEngine {
       }
       case 'ultra': {
         this.flash('#e8f4ff', { dur: 0.7, alpha: 0.45 });
-        (d.own || []).forEach(sq => {
+        (d.own || d.area || []).forEach(sq => {
           const p = P(sq);
           for (let i = 0; i < 10; i++) this.particle({ x: p.x + rand(-0.35, 0.35) * s, y: p.y + s * 0.35, vy: -s * rand(1.5, 3), life: rand(0.5, 1), size: rand(0.1, 0.18) * s, size1: 0.02 * s, color: pick(['#ffffff', '#cfe6ff', '#9ec9ff']), delay: rand(0, 0.6) });
         });
