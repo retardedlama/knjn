@@ -8,7 +8,8 @@ import { progress, MASTERY_LABELS } from './progress.js';
 import { sound } from './sound.js';
 import { CLASSES, CLASS_ORDER, classifyMove, glyphIcon, boardGlyph } from './classify.js';
 import { explainLabel } from './reasons.js';
-import { POWERS, POWER, SERIES, targets as powerTargets, usable as powerUsable, applyPower, swapTurn } from './powers.js';
+import { POWERS, POWER, SERIES, targets as powerTargets, usable as powerUsable, applyPower, swapTurn, restrictedMoves } from './powers.js';
+import { BoardFx } from './fx.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -185,7 +186,11 @@ const cg = Chessground($('board'), {
     enabled: true,
     visible: true,
     eraseOnClick: true,
-    brushes: { ill: { key: 'ill', color: '#ff3d9a', opacity: 0.9, lineWidth: 10 } },
+    brushes: {
+      ill: { key: 'ill', color: '#ff3d9a', opacity: 0.9, lineWidth: 10 },
+      ice: { key: 'ice', color: '#6fd6ff', opacity: 0.95, lineWidth: 10 },
+      shield: { key: 'shd', color: '#ffc531', opacity: 0.95, lineWidth: 10 },
+    },
   },
   events: { select: sq => onSquareSelect(sq) },
 });
@@ -799,7 +804,7 @@ function renderTitle() {
     return;
   }
   if (S.mode === 'illegal') {
-    bar.innerHTML = '<span class="eco ill-tag">ILLEGAL</span><span class="name">Anime power chess <span class="muted">· vs Stockfish</span></span>';
+    bar.innerHTML = '<span class="name">Illegal chess <span class="muted">· vs Stockfish</span></span>';
     return;
   }
   let o = null;
@@ -838,7 +843,7 @@ function renderMoves() {
     const cls = ['mv'];
     if (i + 1 === S.ply) cls.push('active');
     if (S.opening && S.mode === 'learn' && i >= dev) cls.push('dev');
-    if (m.power) cls.push('pw');
+    if (m.power) cls.push(m.power === 'frozen' ? 'pw-skip' : 'pw');
     if (i + 1 > S.ply) cls.push('ahead');
     if (hide) cls.push('hidden-mv');
     const c = hide ? null : classOf(i + 1);
@@ -1491,6 +1496,8 @@ function quizPanel() {
 
 const ILL_MAX_ENERGY = 10;
 const illFen = () => fenAt(S.moves.length);
+let boardFx = null;
+const getFx = () => boardFx || (boardFx = new BoardFx($('fxLayer'), $('board'), () => S.orientation));
 
 function leaveIllegal() {
   if (S.ill) S.ill = null;
@@ -1510,11 +1517,32 @@ function illStart() {
   S.ply = S.moves.length;
   let color = S.illSetup.color;
   if (color === 'random') color = Math.random() < 0.5 ? 'white' : 'black';
-  S.ill = { color, c: color[0], level: S.illSetup.level, energy: 2, used: new Set(), over: null, result: null, thinking: false, target: null, timeStop: 0, last: null };
+  S.ill = {
+    color, c: color[0], level: S.illSetup.level, energy: 2, used: new Set(), over: null, result: null,
+    thinking: false, target: null, timeStop: 0, last: null, startPly: S.ply,
+    frozen: { squares: [], turns: 0 }, shield: { sq: null, turns: 0 },
+  };
   S.orientation = color;
   progress.set('illLevel', S.illSetup.level);
   render();
   illEngineTurn();
+}
+
+// keep frozen squares / shield attached to their pieces when pieces move
+function illRemap(moved = [], removed = [], converted = []) {
+  const G = S.ill;
+  const map = new Map(moved);
+  G.frozen.squares = G.frozen.squares.filter(s => !removed.includes(s) && !converted.includes(s)).map(s => (map.has(s) ? map.get(s) : s));
+  if (G.shield.sq) {
+    if (removed.includes(G.shield.sq)) G.shield = { sq: null, turns: 0 };
+    else if (map.has(G.shield.sq)) G.shield.sq = map.get(G.shield.sq);
+  }
+}
+
+function castleRookMove(m) {
+  if (!m.flags || !(m.flags.includes('k') || m.flags.includes('q'))) return [];
+  const r = m.color === 'w' ? '1' : '8';
+  return m.flags.includes('k') ? [['h' + r, 'f' + r]] : [['a' + r, 'd' + r]];
 }
 
 function illMove(m) {
@@ -1522,14 +1550,14 @@ function illMove(m) {
   S.moves = S.moves.slice(0, S.ply).concat(m);
   S.ply = S.moves.length;
   playMoveSound(m);
+  illRemap([[m.from, m.to], ...castleRookMove(m)], m.captured ? [m.to] : []);
   G.energy = Math.min(ILL_MAX_ENERGY, G.energy + 1 + (m.captured ? 1 : 0));
   G.last = null;
   if (G.timeStop > 0) {
     G.timeStop--;
     const ended = m.san.includes('+') || new Chess(m.after).isGameOver();
     if (G.timeStop > 0 && !ended) {
-      // the opponent stays frozen: log their skipped turn and move again
-      S.moves.push({ san: '⏸ frozen', power: 'frozen', color: m.color === 'w' ? 'b' : 'w', before: m.after, after: swapTurn(m.after) });
+      S.moves.push({ san: '…', power: 'frozen', color: m.color === 'w' ? 'b' : 'w', before: m.after, after: swapTurn(m.after) });
       S.ply = S.moves.length;
       render();
       return;
@@ -1553,12 +1581,14 @@ function illEngineTurn() {
   renderPanel();
   syncBoard();
   const started = Date.now();
+  const allowed = restrictedMoves(fen, G.frozen.turns > 0 ? G.frozen.squares : [], G.shield.turns > 0 ? G.shield.sq : null);
   player.start().catch(err => toast('Engine failed to load: ' + err));
   player.analyse({
     fen,
     multipv: 1,
     depth: lv.depth,
     movetime: lv.movetime,
+    searchmoves: allowed || undefined,
     options: { 'Skill Level': lv.skill },
     onDone(best) {
       if (S.ill !== G || G.over) return;
@@ -1570,7 +1600,10 @@ function illEngineTurn() {
           S.moves = S.moves.concat(m);
           S.ply = S.moves.length;
           playMoveSound(m);
+          illRemap([[m.from, m.to], ...castleRookMove(m)], m.captured ? [m.to] : []);
         }
+        if (G.frozen.turns > 0 && --G.frozen.turns === 0) G.frozen.squares = [];
+        if (G.shield.turns > 0 && --G.shield.turns === 0) G.shield.sq = null;
         illCheckOver();
         render();
       }, Math.max(0, 450 - (Date.now() - started)));
@@ -1607,6 +1640,9 @@ function illPowerState(p) {
   const fen = illFen();
   if (fen.split(' ')[1] !== G.c || G.thinking || S.ply !== S.moves.length) return { ok: false, why: 'Your turn first' };
   if (p.key === 'timestop' && G.timeStop > 0) return { ok: false, why: 'Active' };
+  if (p.key === 'rewind' && (S.moves.length - 2 < G.startPly || G.timeStop > 0)) return { ok: false, why: 'Nothing to rewind' };
+  if (p.key === 'haki' && G.shield.turns > 0) return { ok: false, why: 'Active' };
+  if (p.key === 'domain' && G.frozen.turns > 0) return { ok: false, why: 'Active' };
   if (!powerUsable(p.key, fen, G.c)) return { ok: false, why: 'No target' };
   return { ok: true };
 }
@@ -1629,9 +1665,19 @@ function illActivate(key) {
     G.energy -= p.cost;
     G.used.add(key);
     G.timeStop = 2;
-    G.last = { key, text: 'time is frozen — make two moves in a row' };
-    illFx(p);
+    G.last = { key, text: 'time is frozen: make two moves in a row' };
+    illFx(p, {});
     $('boardWrap').classList.add('fx-timestop');
+    return render();
+  }
+  if (key === 'rewind') {
+    G.energy -= p.cost;
+    S.moves = S.moves.slice(0, S.moves.length - 2);
+    S.ply = S.moves.length;
+    G.frozen = { squares: [], turns: 0 };
+    G.shield = { sq: null, turns: 0 };
+    G.last = { key, text: 'time rewound one round' };
+    illFx(p, {});
     return render();
   }
   if (!p.steps.length) return illResolve(key, []);
@@ -1671,56 +1717,130 @@ function illResolve(key, picks) {
   }
   G.energy -= p.cost;
   if (p.once) G.used.add(key);
-  S.moves = S.moves.concat({ san: '⚡ ' + p.name, power: key, color: G.c, before: fen, after: r.fen, from: r.from, to: r.to });
-  S.ply = S.moves.length;
-  G.last = { key, text: r.text, squares: [...r.removed.map(x => x.sq), r.to].filter(Boolean) };
+  G.last = { key, text: r.text, squares: [...r.removed, r.to].filter(Boolean) };
+  if (r.shield) G.shield = { sq: r.shield, turns: 3 };
+  if (!r.keepTurn) {
+    S.moves = S.moves.concat({ san: '⚡ ' + p.name, power: key, color: G.c, before: fen, after: r.fen, from: r.from, to: r.to });
+    S.ply = S.moves.length;
+    illRemap(r.moved, r.removed, r.converted);
+  }
+  if (r.freeze) G.frozen = { squares: r.freeze, turns: 3 };
   illFx(p, r);
-  if (!illCheckOver()) illEngineTurn();
+  if (!r.keepTurn && !illCheckOver()) illEngineTurn();
   render();
 }
 
-// Big shout + board effect when a power fires.
-function illFx(p) {
+// Each power gets its own visual effect (no text).
+function illFx(p, r) {
+  const f = getFx();
   const wrap = $('boardWrap');
-  const fxClass = { timestop: 'fx-invert', domain: 'fx-domain', purple: 'fx-purple', blackflash: 'fx-blackflash', haki: 'fx-haki', ora: 'fx-shake', pistol: 'fx-shake', teleport: 'fx-flashwhite', clone: 'fx-flashwhite', awaken: 'fx-gold' }[p.key];
-  wrap.classList.remove('fx-invert', 'fx-domain', 'fx-purple', 'fx-blackflash', 'fx-haki', 'fx-shake', 'fx-flashwhite', 'fx-gold');
-  void wrap.offsetWidth;
-  if (fxClass) wrap.classList.add(fxClass);
-  setTimeout(() => wrap.classList.remove(fxClass), 1300);
-  const b = $('banner');
-  b.innerHTML = `<span class="shout" style="--sc:${SERIES[p.series].color}">${esc(p.shout)}</span>`;
-  b.classList.remove('hidden');
-  b.classList.add('power-banner');
-  clearTimeout(illFx.t);
-  illFx.t = setTimeout(() => {
-    b.classList.add('hidden');
-    b.classList.remove('power-banner');
-  }, 1300);
+  const shake = (cls = 'fx-shake') => {
+    wrap.classList.remove('fx-shake', 'fx-quake');
+    void wrap.offsetWidth;
+    wrap.classList.add(cls);
+    setTimeout(() => wrap.classList.remove(cls), 700);
+  };
+  const king = new Chess(illFen()).findPiece({ type: 'k', color: S.ill.c })[0];
+  switch (p.key) {
+    case 'timestop':
+      f.invertWave(king);
+      if (king) f.ring(king, '#ffd23d', 9, 0, 6);
+      break;
+    case 'ora': {
+      const hit = [...r.moved.map(m => m[1]), ...r.removed];
+      f.flurry(hit.length ? hit : [r.from], ['#ffe14d', '#ffffff', '#b06cff']);
+      setTimeout(() => shake(), 450);
+      break;
+    }
+    case 'rewind':
+      f.clock();
+      break;
+    case 'rocket':
+      f.beam(r.from, r.to, 'fx-beam-rubber', 0.3);
+      setTimeout(() => {
+        f.burst(r.to, ['#ff5a36', '#ffd23d', '#ffffff'], 22, 1.6);
+        f.ring(r.to, '#ff5a36', 3);
+        shake();
+      }, 330);
+      break;
+    case 'haki':
+      f.lightning();
+      f.ring(r.shield, '#1a1a1a', 2.6, 0, 7);
+      setTimeout(() => f.glow(r.shield, '#ffcf3a'), 250);
+      break;
+    case 'gear5':
+      f.pillar(r.to, '#ffffff');
+      f.burst(r.to, ['#ffffff', '#fff3b0', '#d9f6ff'], 26, 2.2, 0.15);
+      f.ring(r.to, '#ffffff', 4, 0.1);
+      break;
+    case 'boogie':
+      [r.from, r.to].forEach(sq => {
+        f.ring(sq, '#ffffff', 2.2);
+        f.glow(sq, '#9fd3ff');
+      });
+      shake();
+      break;
+    case 'transfig':
+      f.spiral(r.to, '#38d6c9');
+      setTimeout(() => f.burst(r.to, ['#38d6c9', '#a7fff6', '#2b6cff'], 16, 1.2), 500);
+      break;
+    case 'domain':
+      f.sphere(r.to);
+      setTimeout(() => (r.freeze || []).forEach(sq => f.ring(sq, '#8fe3ff', 1.6, 0, 5)), 700);
+      break;
+    case 'purple':
+      f.beam(r.from, r.to, 'fx-beam-purple', 0.5);
+      setTimeout(() => {
+        r.removed.forEach(sq => f.burst(sq, ['#c24dff', '#ff3d6e', '#4d7bff'], 14, 1.3));
+        shake('fx-quake');
+      }, 300);
+      break;
+    case 'teleport':
+      f.glow(r.from, '#ffffff');
+      f.ring(r.from, '#9ff3ff', 1.8);
+      setTimeout(() => {
+        f.ring(r.to, '#9ff3ff', 2.4);
+        f.burst(r.to, ['#ffffff', '#9ff3ff'], 12, 1);
+      }, 180);
+      break;
+    case 'wish':
+      f.pillar(r.to, '#ffcf3a');
+      f.ring(r.to, '#3ddc84', 3.4, 0.2, 6);
+      f.burst(r.to, ['#ffcf3a', '#ffffff', '#3ddc84'], 22, 1.8, 0.25);
+      break;
+    case 'clone':
+      f.smoke(r.to);
+      break;
+    case 'sharingan':
+      f.eye(r.to);
+      setTimeout(() => f.ring(r.to, '#e0001b', 2.6), 600);
+      break;
+  }
   sound.power(p.key);
 }
 
 function illShapes(shapes) {
   const G = S.ill;
   if (!G) return;
+  if (G.frozen.turns > 0) for (const sq of G.frozen.squares) shapes.push({ orig: sq, brush: 'ice' });
+  if (G.shield.turns > 0 && G.shield.sq) shapes.push({ orig: G.shield.sq, brush: 'shield' });
   if (G.target) {
     const t = G.target;
     for (const sq of powerTargets(t.key, illFen(), G.c, t.picks)) shapes.push({ orig: sq, brush: 'ill' });
     for (const sq of t.picks) shapes.push({ orig: sq, brush: 'red' });
-  } else if (G.last && G.last.squares && S.ply === S.moves.length) {
-    for (const sq of G.last.squares) shapes.push({ orig: sq, brush: 'red', modifiers: { lineWidth: 3 } });
   }
 }
 
 function illegalPanel() {
   const G = S.ill;
-  const powerCards = (interactive) =>
+  const powerCards = interactive =>
     `<div class="powers">${POWERS.map(p => {
       const st = interactive ? illPowerState(p) : { ok: false, why: '' };
       const active = G && G.target && G.target.key === p.key;
       const used = G && p.once && G.used.has(p.key);
       return `<button class="power ${active ? 'active' : ''} ${used ? 'used' : ''}" data-power="${p.key}" style="--sc:${SERIES[p.series].color}" ${interactive && !st.ok && !active ? 'aria-disabled="true"' : ''}>
         <span class="p-top"><b>${esc(p.name)}</b><span class="cost">${p.cost}⚡</span></span>
-        <span class="p-series">${esc(SERIES[p.series].name)}${p.once ? ' · once per game' : ''}</span>
+        <span class="p-series">${esc(SERIES[p.series].name)}${p.once ? ' · once' : ''}${p.free ? ' · free action' : ''}</span>
         <span class="p-desc">${esc(p.desc)}</span>
         ${interactive && !st.ok && st.why && !active ? `<span class="p-why">${esc(st.why)}</span>` : ''}
       </button>`;
@@ -1736,7 +1856,7 @@ function illegalPanel() {
         <div class="levels" data-ill-levels>${LEVELS.map((_, i) => `<button data-v="${i + 1}" class="${i + 1 === lv ? 'active' : ''}">${i + 1}</button>`).join('')}</div>
         <p class="small"><b>You play</b></p>
         <div class="row"><div class="seg" data-ill-color><button data-v="white" class="${S.illSetup.color === 'white' ? 'active' : ''}">White</button><button data-v="black" class="${S.illSetup.color === 'black' ? 'active' : ''}">Black</button><button data-v="random" class="${S.illSetup.color === 'random' ? 'active' : ''}">Random</button></div></div>
-        <div class="row" style="margin-top:12px"><button class="btn primary ill-go" data-act="ill-start">Start illegal game</button></div>`
+        <div class="row" style="margin-top:12px"><button class="btn primary" data-act="ill-start">Start game</button></div>`
       ) +
       card('Powers', powerCards(false)) +
       `<p class="fine">Fan tribute: power names reference JoJo's Bizarre Adventure, One Piece, Jujutsu Kaisen, Dragon Ball and Naruto. Not affiliated with their creators.</p>`
@@ -1750,17 +1870,26 @@ function illegalPanel() {
   else if (G.target) {
     const p = POWER[G.target.key];
     const step = p.steps[G.target.picks.length];
-    const ask = { own: 'Tap one of your highlighted pieces', enemy: 'Tap the enemy piece to destroy', square: 'Tap the centre of the 3×3 area', ray: 'Tap a square in the direction to fire', empty: 'Tap an empty square to teleport to', adjacent: 'Tap the empty square for the clone' }[step];
+    const ask = {
+      own: 'tap one of your highlighted pieces', enemy: 'tap an enemy piece', square: 'tap the centre of the 3×3 area', ray: 'tap a square in the direction to fire',
+      empty: 'tap an empty square', adjacent: 'tap the empty square for the clone', flight: 'tap where it should land', any: 'tap the first piece', any2: 'tap the piece to swap with', revive: 'tap where it comes back',
+    }[step];
     status = `<div class="status"><span class="ic turn" style="background:${SERIES[p.series].color}">⚡</span>${esc(p.name)}: ${ask}</div><div class="row" style="margin-top:8px"><button class="btn small" data-act="ill-cancel">Cancel</button></div>`;
   } else if (G.thinking) status = `<div class="status"><span class="ic turn ${G.c === 'w' ? 'b' : 'w'}"></span>Stockfish is thinking…</div>`;
   else if (G.timeStop > 0) status = `<div class="status"><span class="ic turn" style="background:#e0a321">⏸</span>Time is stopped: ${G.timeStop === 2 ? 'make your first move' : 'make your second move'}</div>`;
   else status = `<div class="status"><span class="ic turn ${G.c}"></span>${myTurn ? `Your move${chess.inCheck() ? ' — you are in check!' : ''}` : 'Waiting…'}</div>`;
-  const last = G.last && G.last.text ? `<div class="feedback warn small">⚡ <b>${esc(POWER[G.last.key].name)}</b>: ${esc(G.last.text)}.</div>` : '';
+  const effects = [];
+  if (G.frozen.turns > 0 && G.frozen.squares.length) effects.push(`<span class="eff ice">Frozen: ${G.frozen.squares.length} piece${G.frozen.squares.length === 1 ? '' : 's'} · ${G.frozen.turns} turn${G.frozen.turns === 1 ? '' : 's'}</span>`);
+  if (G.shield.turns > 0 && G.shield.sq) effects.push(`<span class="eff shield">Hardened: ${G.shield.sq} · ${G.shield.turns} turn${G.shield.turns === 1 ? '' : 's'}</span>`);
+  const last = G.last && G.last.text ? `<div class="feedback warn small"><b>${esc(POWER[G.last.key].name)}</b>: ${esc(G.last.text)}.</div>` : '';
   const energy = `<div class="energy"><span>Energy</span><div class="energy-bar">${Array.from({ length: ILL_MAX_ENERGY }, (_, i) => `<i class="${i < G.energy ? 'on' : ''}"></i>`).join('')}</div><b>${G.energy}⚡</b></div>`;
   const buttons = G.over
     ? `<button class="btn primary" data-act="ill-start">Play again</button><button class="btn" data-act="ill-new">New setup</button>`
     : `<button class="btn" data-act="ill-resign">Resign</button>`;
-  return card(`Illegal chess · level ${G.level}`, `${status}${last}${energy}<div class="row" style="margin-top:10px">${buttons}</div>`) + card('Powers', powerCards(!G.over));
+  return (
+    card(`Illegal chess · level ${G.level}`, `${status}${last}${effects.length ? `<div class="row effs">${effects.join('')}</div>` : ''}${energy}<div class="row" style="margin-top:10px">${buttons}</div>`) +
+    card('Powers', powerCards(!G.over))
+  );
 }
 
 // ---------------------------------------------------------------- side list
