@@ -77,6 +77,26 @@ export const sound = {
   bad() {
     if (enabled) tone(0, 180, 0.25, 'sawtooth', 0.06);
   },
+  power(key) {
+    if (!enabled) return;
+    const a = audio();
+    if (!a) return;
+    // rising whoosh + impact
+    const o = a.createOscillator();
+    const g = a.createGain();
+    o.type = key === 'timestop' || key === 'domain' ? 'triangle' : 'sawtooth';
+    const t = a.currentTime;
+    o.frequency.setValueAtTime(key === 'timestop' ? 900 : 160, t);
+    o.frequency.exponentialRampToValueAtTime(key === 'timestop' ? 120 : 1200, t + 0.35);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.09, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+    o.connect(g).connect(a.destination);
+    o.start(t);
+    o.stop(t + 0.5);
+    knock(0.36, 300, 3, 0.18);
+    knock(0.4, 120, 3, 0.25);
+  },
   done() {
     if (!enabled) return;
     [523, 659, 784, 1047].forEach((f, i) => tone(i * 0.09, f, 0.25, 'sine', 0.09));

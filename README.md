@@ -11,6 +11,7 @@ A browser app for learning chess openings — **all 3,865 named openings and var
 | **Explore** | Play any moves. The app names the opening you're in (transpositions included) and lists every book move from the current position with the opening it leads to. |
 | **Play** | Continue from any position — e.g. the end of an opening you just learned — against Stockfish at 8 levels. |
 | **Quiz** | Watch a sequence of moves and name the opening (popular openings, variations, or all 3,865). |
+| **Illegal** | Chess with anime-inspired powers against Stockfish. Every move charges energy; spend it to break the rules: Time Stop (two moves in a row), Ora Ora Rush, Rubber Pistol, Conqueror's Haki, Awakening, Black Flash, Domain Expansion, Hollow Purple, Instant Transmission and Shadow Clone. Kings can't be removed, so games still end in checkmate. A fan tribute, not affiliated with the series' creators. |
 
 **Move labels:** every move gets a Stockfish rating: Brilliant !!, Great !, Best ★, Excellent, Good, Book, Inaccuracy ?!, Mistake ?, Miss or Blunder ??. The rating is based on how much winning chance the move gives away compared with the engine's best move. Labels appear on the board, in the move list and in the coach panel. After a game in Play (and in Explore) a review card shows each side's accuracy and how many moves fell into each category. Each label comes with a reason taken from Stockfish's lines: why a move is a blunder (it allows mate, loses a piece to a fork, hands over the position…), what the best move was and why (it wins material, stops a threat, attacks the queen…), or why a good move works (how a Brilliant sacrifice pays off, why a Great move was the only one). Practice mode uses the same explanations when you play a move that isn't in the line. Labels can be switched on or off separately for each mode (green **!?** button under the board, the `L` key, or Settings). They work without the engine display, so you can play Stockfish with live labels while the evaluation and best-move arrows stay hidden.
 
@@ -52,6 +53,7 @@ js/book.js            opening database, search, position graph (transpositions)
 js/engine.js          UCI wrapper around the Stockfish worker
 js/classify.js        move labels (Brilliant … Blunder) and accuracy
 js/reasons.js         explanations: why a move got its label, best move and why
+js/powers.js          Illegal mode: the powers and how they change the board
 js/explain.js         move-by-move explanations generated from the position
 js/guides.js          hand-written strategy guides for the main opening families
 js/progress.js        spaced repetition, favourites, settings (localStorage)
