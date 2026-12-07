@@ -462,8 +462,9 @@ details[open] > summary::before { content: "▾ "; }
 .power .p-why { font-size: 11px; font-weight: 700; color: var(--font-dim); }
 .energy { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--font-dim); text-transform: uppercase; letter-spacing: 0.05em; }
 .energy b { color: #f5c518; font-size: 15px; }
-.energy-bar { flex: 1; display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; }
+.energy-bar { flex: 1; display: grid; grid-template-columns: repeat(20, 1fr); gap: 2px; }
 .energy-bar i { height: 10px; border-radius: 2px; background: var(--box-3); }
+.energy-bar i:nth-child(5n) { margin-right: 2px; }
 .energy-bar i.on { background: linear-gradient(180deg, #ffe066, #f5a518); box-shadow: 0 0 6px rgba(245, 197, 24, 0.6); }
 .board-wrap.fx-timestop #board { filter: grayscale(1) sepia(0.35) contrast(1.05); transition: filter 0.4s; }
 .board-wrap.fx-invert #board { animation: fx-invert 0.9s; }
@@ -488,6 +489,18 @@ details[open] > summary::before { content: "▾ "; }
 .eff.ice { background: rgba(111, 214, 255, 0.18); color: #6fd6ff; }
 .eff.shield { background: rgba(255, 197, 49, 0.18); color: #ffc531; }
 
+.fx-canvas { position: absolute; inset: 0; z-index: 13; pointer-events: none; }
+.tier-h { margin: 12px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 800; display: flex; justify-content: space-between; color: var(--font-strong); }
+.tier-h:first-child { margin-top: 0; }
+.tier-h span { color: var(--font-dim); font-weight: 600; }
+.tier-h.t3 { color: #c9a0ff; }
+.tier-h.t4 { color: #ff6a6a; }
+.power.t4 { background: linear-gradient(135deg, color-mix(in srgb, #ff2a2a 12%, var(--box-3)), var(--box-3)); }
+.power.t3 { background: linear-gradient(135deg, color-mix(in srgb, #9a5cff 10%, var(--box-3)), var(--box-3)); }
+.eff.silver { background: rgba(207, 230, 255, 0.18); color: #cfe6ff; }
+.eff.burn { background: rgba(138, 28, 255, 0.2); color: #c79bff; }
+.eff.bomb { background: rgba(127, 196, 255, 0.2); color: #9fd6ff; }
+.eff.flare { background: rgba(255, 250, 210, 0.2); color: #fff3b0; }
 /* power effects (drawn over the board) */
 .fx-layer { position: absolute; inset: 0; z-index: 12; pointer-events: none; overflow: hidden; border-radius: 2px; }
 .fx { position: absolute; pointer-events: none; }

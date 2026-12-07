@@ -81,21 +81,44 @@ export const sound = {
     if (!enabled) return;
     const a = audio();
     if (!a) return;
-    // rising whoosh + impact
-    const o = a.createOscillator();
-    const g = a.createGain();
-    o.type = key === 'timestop' || key === 'domain' ? 'triangle' : 'sawtooth';
+    const kind =
+      ['timestop', 'heaven', 'rewind', 'ger'].includes(key) ? 'time'
+      : ['purple', 'iceage', 'teleport', 'spiritbomb'].includes(key) ? 'beam'
+      : ['shrine'].includes(key) ? 'slash'
+      : ['ora', 'rocket', 'blackflash', 'quake', 'rumbling', 'saiyan', 'gear5', 'conqueror'].includes(key) ? 'impact'
+      : 'magic';
     const t = a.currentTime;
-    o.frequency.setValueAtTime(key === 'timestop' ? 900 : 160, t);
-    o.frequency.exponentialRampToValueAtTime(key === 'timestop' ? 120 : 1200, t + 0.35);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.09, t + 0.05);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
-    o.connect(g).connect(a.destination);
-    o.start(t);
-    o.stop(t + 0.5);
-    knock(0.36, 300, 3, 0.18);
-    knock(0.4, 120, 3, 0.25);
+    const sweep = (f0, f1, dur, type = 'sawtooth', gain = 0.08, at = 0) => {
+      const o = a.createOscillator();
+      const g = a.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t + at);
+      o.frequency.exponentialRampToValueAtTime(f1, t + at + dur);
+      g.gain.setValueAtTime(0.0001, t + at);
+      g.gain.exponentialRampToValueAtTime(gain, t + at + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + at + dur);
+      o.connect(g).connect(a.destination);
+      o.start(t + at);
+      o.stop(t + at + dur + 0.05);
+    };
+    if (kind === 'time') {
+      for (let i = 0; i < 6; i++) knock(i * 0.11, 2400, 1.2, 0.03);
+      sweep(1200, 70, 0.9, 'triangle', 0.1, 0.05);
+    } else if (kind === 'beam') {
+      sweep(200, 1800, 0.45, 'sawtooth', 0.06);
+      knock(0.42, 500, 3.5, 0.35);
+      sweep(900, 120, 0.5, 'square', 0.04, 0.42);
+    } else if (kind === 'slash') {
+      for (let i = 0; i < 9; i++) knock(i * 0.09, 3000 + Math.random() * 2000, 1.6, 0.06);
+      knock(0.85, 140, 3, 0.3);
+    } else if (kind === 'impact') {
+      sweep(160, 1100, 0.3, 'sawtooth', 0.07);
+      knock(0.3, 300, 3, 0.18);
+      knock(0.34, 110, 3.4, 0.3);
+    } else {
+      [880, 1175, 1480, 1975].forEach((f, i) => tone(i * 0.06, f, 0.5, 'sine', 0.05));
+      sweep(400, 1600, 0.6, 'triangle', 0.03);
+    }
   },
   done() {
     if (!enabled) return;
