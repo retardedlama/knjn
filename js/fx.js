@@ -36,7 +36,24 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
 // the show: the newest echoes behind the runner are green, and older ones shift through
 // cyan, blue, purple, magenta, red and orange to yellow at the far end of the trail
 export const SANDY_COLORS = ['#3dff7f', '#1fd8ff', '#3a68ff', '#9442ff', '#ff2fb4', '#ff2b3d', '#ff8c1a', '#ffd51a'];
-const sandyColor = age => SANDY_COLORS[Math.min(Math.max(0, age), SANDY_COLORS.length - 1)];
+const SANDY_RGB = SANDY_COLORS.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+const SANDY_Q = 10; // colour steps between two palette stops (tinted copies are cached per colour)
+const sandyMixCache = new Map();
+// the colour blends smoothly from one palette stop to the next as an echo ages, so the trail
+// is one continuous gradient rather than bands of flat colour
+function sandyColor(age) {
+  const q = Math.round(Math.min(Math.max(0, age), SANDY_COLORS.length - 1) * SANDY_Q);
+  let c = sandyMixCache.get(q);
+  if (!c) {
+    const i = Math.min(Math.floor(q / SANDY_Q), SANDY_RGB.length - 2);
+    const f = q / SANDY_Q - i;
+    const A = SANDY_RGB[i];
+    const B = SANDY_RGB[i + 1];
+    c = '#' + A.map((v, j) => Math.round(v + (B[j] - v) * f).toString(16).padStart(2, '0')).join('');
+    sandyMixCache.set(q, c);
+  }
+  return c;
+}
 
 export class FxEngine {
   constructor(wrap, board, orientation, state) {
@@ -770,7 +787,7 @@ export class FxEngine {
     if (!e.img) return null;
     const px = Math.max(8, Math.round(this.s * this.dpr));
     const key = `${cls}|${color}|${px}`;
-    if (!this.silhouettes) this.silhouettes = new Map();
+    if (!this.silhouettes || this.silhouettes.size > 600) this.silhouettes = new Map();
     let c = this.silhouettes.get(key);
     if (!c) {
       c = document.createElement('canvas');
@@ -786,23 +803,49 @@ export class FxEngine {
   }
 
   // one Sandevistan step: the frames along its path appear one after another as the
-  // piece dashes through (they stay while the Sandevistan lasts)
+  // piece dashes through (they stay while the Sandevistan lasts), with the same cyber
+  // burst as when the Sandevistan kicked in
   sandyStep(step) {
     step.t0 = this.time;
-    const B = this.pos(step.to);
-    this.sparks(B.x, B.y, [sandyColor(0)], 6, 0.5);
+    this.sandyBurst(step.to);
     this.wake();
   }
 
+  // the Sandevistan's cyber burst: a dark green flash, RGB glitch slices tearing across the
+  // board, scanlines, rings and sparks in the trail colours
+  sandyBurst(sq) {
+    const s = this.s;
+    const W = this.w;
+    const p = this.pos(sq);
+    this.flash('#0d6b35', { dur: 0.45, alpha: 0.45 });
+    const bars = Array.from({ length: 10 }, () => ({ y: rand(0, W), h: rand(0.04, 0.16) * s, o: rand(-0.4, 0.4) * s, c: pick(SANDY_COLORS) }));
+    this.add((ctx, t, k) => {
+      if (Math.floor(t * 30) % 2) return;
+      ctx.globalAlpha = (1 - k) * 0.45;
+      for (const bar of bars) {
+        ctx.fillStyle = bar.c;
+        ctx.fillRect(bar.o * (1 - k), bar.y, W, bar.h);
+      }
+    }, 0.55);
+    this.add((ctx, t, k) => {
+      ctx.globalAlpha = env(k, 0.1, 0.6) * 0.18;
+      ctx.fillStyle = '#000';
+      for (let y = 0; y < W; y += 4) ctx.fillRect(0, y, W, 1.5);
+    }, 0.9);
+    for (let i = 0; i < 3; i++) this.shock(p.x, p.y, { r1: 2 + i, color: SANDY_COLORS[i * 2], width: 0.03, delay: i * 0.08 });
+    this.sparks(p.x, p.y, SANDY_COLORS, 18, 0.9);
+  }
+
   // the in-between frames of one step: copies of the piece from its start square up to
-  // (not including) where it landed
+  // (not including) where it landed. `back` is how far (in steps) a frame lies behind the
+  // step's last frame, so colours run on smoothly from one step into the next
   stepFrames(step) {
     const s = this.s;
     const A = this.pos(step.from);
     const B = this.pos(step.to);
     // two distinct copies per square travelled, so the frames read as separate afterimages
     const n = Math.max(2, Math.round((Math.hypot(B.x - A.x, B.y - A.y) / s) * 2));
-    return Array.from({ length: n }, (_, i) => ({ x: A.x + (B.x - A.x) * (i / n), y: A.y + (B.y - A.y) * (i / n), f: i / n }));
+    return Array.from({ length: n }, (_, i) => ({ x: A.x + (B.x - A.x) * (i / n), y: A.y + (B.y - A.y) * (i / n), f: i / n, back: (n - 1 - i) / n }));
   }
 
   drawFrame(ctx, step, x, y, alpha, color) {
@@ -816,13 +859,14 @@ export class FxEngine {
   }
 
   // while the Sandevistan lasts every frame stays solid; a new step's frames appear one
-  // after another as the piece dashes through
-  drawStepFrames(ctx, step, t, color) {
+  // after another as the piece dashes through. `age` is the step's age in steps (it may be
+  // fractional while the colours slide along after a new step)
+  drawStepFrames(ctx, step, t, age) {
     const grown = step.t0 == null ? 1 : (t - step.t0) / 0.22;
     ctx.save();
     for (const fr of this.stepFrames(step)) {
       if (fr.f > grown) break;
-      this.drawFrame(ctx, step, fr.x, fr.y, 1, color);
+      this.drawFrame(ctx, step, fr.x, fr.y, 1, sandyColor(age + fr.back));
     }
     ctx.restore();
   }
@@ -832,8 +876,7 @@ export class FxEngine {
   fadeTrail(trail) {
     const frames = [];
     trail.forEach((step, i) => {
-      const color = sandyColor(trail.length - 1 - i);
-      for (const fr of this.stepFrames(step)) frames.push({ step, color, ...fr });
+      for (const fr of this.stepFrames(step)) frames.push({ step, color: sandyColor(trail.length - 1 - i + fr.back), ...fr });
     });
     const total = frames.length;
     if (!total) return;
@@ -1127,9 +1170,13 @@ export class FxEngine {
       ctx.restore();
     }
     const trail = st.sandyTrail || [];
+    // when a new step lands, every older echo ages by one step: slide the colours along the
+    // palette over a moment instead of snapping them
+    const newest = trail[trail.length - 1];
+    const slide = newest && newest.t0 != null ? 1 - ease.out(clamp01((t - newest.t0) / 0.5)) : 0;
     trail.forEach((step, i) => {
       any = true;
-      this.drawStepFrames(ctx, step, t, sandyColor(trail.length - 1 - i));
+      this.drawStepFrames(ctx, step, t, Math.max(0, trail.length - 1 - i - slide));
     });
     if (st.sandy) {
       any = true;
@@ -2521,26 +2568,8 @@ export class FxEngine {
       }
 
       case 'sandevistan': {
-        const p = P(d.to);
         if (d.pieceCls) this.pieceImg(d.pieceCls);
-        this.flash('#0d6b35', { dur: 0.45, alpha: 0.45 });
-        // glitch: RGB slices tear across the board for a moment
-        const bars = Array.from({ length: 10 }, () => ({ y: rand(0, W), h: rand(0.04, 0.16) * s, o: rand(-0.4, 0.4) * s, c: pick(SANDY_COLORS) }));
-        this.add((ctx, t, k) => {
-          if (Math.floor(t * 30) % 2) return;
-          ctx.globalAlpha = (1 - k) * 0.45;
-          for (const bar of bars) {
-            ctx.fillStyle = bar.c;
-            ctx.fillRect(bar.o * (1 - k), bar.y, W, bar.h);
-          }
-        }, 0.55);
-        this.add((ctx, t, k) => {
-          ctx.globalAlpha = env(k, 0.1, 0.6) * 0.18;
-          ctx.fillStyle = '#000';
-          for (let y = 0; y < W; y += 4) ctx.fillRect(0, y, W, 1.5);
-        }, 0.9);
-        for (let i = 0; i < 3; i++) this.shock(p.x, p.y, { r1: 2 + i, color: SANDY_COLORS[i * 2], width: 0.03, delay: i * 0.08 });
-        this.sparks(p.x, p.y, SANDY_COLORS, 18, 0.9);
+        this.sandyBurst(d.to);
         break;
       }
 
