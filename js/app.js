@@ -268,7 +268,7 @@ function onBoardMove(orig, dest) {
 }
 
 function userMove(from, to, promotion) {
-  if (S.mode === 'illegal' && S.ill && S.ill.sandy && S.ill.timeStop > 0) return illSandyStep(from, to);
+  if (S.mode === 'illegal' && S.ill && S.ill.sandy && S.ill.timeStop > 0) return illSandyStep(from, to, promotion);
   let m;
   try {
     m = new Chess(fenAt(S.ply)).move({ from, to, promotion });
@@ -284,19 +284,19 @@ function userMove(from, to, promotion) {
 }
 
 // a Sandevistan step isn't a legal chess move, so build the move record by hand
-function illSandyStep(from, to) {
+function illSandyStep(from, to, promotion) {
   const G = S.ill;
   const fen = fenAt(S.ply);
-  const st = sandySteps(fen, from, G.c).find(x => x.to === to);
+  const st = sandySteps(fen, from, G.c, promotion || 'q').find(x => x.to === to);
   if (from !== G.sandy || !st) {
     syncBoard();
     return;
   }
-  const letter = st.piece.toUpperCase();
+  // written like a pawn move: the file when it captures, =Q when it promotes
   const mate = st.check && new Chess(st.after).isCheckmate();
-  const san = `${letter}${st.captured ? 'x' : ''}${to}${mate ? '#' : st.check ? '+' : ''}`;
+  const san = `${st.captured ? from[0] + 'x' : ''}${to}${st.promotion ? '=' + st.promotion.toUpperCase() : ''}${mate ? '#' : st.check ? '+' : ''}`;
   stopAuto();
-  illMove({ san, from, to, piece: st.piece, color: G.c, captured: st.captured, flags: st.captured ? 'c' : 'n', before: fen, after: st.after, lan: from + to });
+  illMove({ san, from, to, piece: 'p', color: G.c, captured: st.captured, promotion: st.promotion, flags: (st.captured ? 'c' : 'n') + (st.promotion ? 'p' : ''), before: fen, after: st.after, lan: from + to });
 }
 
 // Learn / explore / play-setup: follow the existing line if the move matches,
@@ -2169,7 +2169,7 @@ function illegalPanel() {
   if (G.over) status = `<div class="status"><span class="ic ${G.result === 'win' ? 'good' : G.result === 'loss' ? 'bad' : 'turn'}">${G.result === 'win' ? '✓' : G.result === 'loss' ? '✗' : '½'}</span>${esc(G.over)}</div>`;
   else if (G.target) status = `<div class="status"><span class="ic turn" style="background:${SERIES[POWER[G.target.key].series].color}">⚡</span>Aiming ${esc(POWER[G.target.key].name)}: check the preview, then Activate</div>`;
   else if (G.thinking) status = `<div class="status"><span class="ic turn ${G.c === 'w' ? 'b' : 'w'}"></span>Stockfish is thinking…</div>`;
-  else if (G.timeStop > 0 && G.sandy) status = `<div class="status"><span class="ic turn" style="background:#22e6b0">≫</span>Sandevistan: step the ${esc(PIECE_NAME[chess.get(G.sandy) ? chess.get(G.sandy).type : 'n'])} on ${G.sandy} one square (${G.timeStop} step${G.timeStop === 1 ? '' : 's'} left)</div>`;
+  else if (G.timeStop > 0 && G.sandy) status = `<div class="status"><span class="ic turn" style="background:#22e6b0">≫</span>Sandevistan: step the pawn on ${G.sandy} one square, any direction (${G.timeStop} step${G.timeStop === 1 ? '' : 's'} left)</div>`;
   else if (G.timeStop > 0) status = `<div class="status"><span class="ic turn" style="background:#e0a321">⏸</span>Time is stopped: ${G.timeStop} move${G.timeStop === 1 ? '' : 's'} left</div>`;
   else status = `<div class="status"><span class="ic turn ${G.c}"></span>${myTurn ? `Your move${chess.inCheck() ? ' — you are in check!' : ''}` : 'Waiting…'}</div>`;
   const maxT = list => Math.max(...list.map(e => e.turns));

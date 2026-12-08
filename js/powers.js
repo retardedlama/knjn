@@ -100,7 +100,7 @@ export const POWERS = [
   { key: 'domain', tier: 2, name: 'Infinite Void', series: 'jjk', cost: 10, uses: 1, steps: ['square'],
     desc: 'Domain Expansion: every enemy piece in the 3×3 area is frozen.', rules: ['3×3 area', '2 turns', 'Once per game'] },
   { key: 'sandevistan', tier: 2, name: 'Sandevistan', series: 'edge', cost: 3, scalable: true, cd: 6, free: true, steps: ['own'],
-    desc: 'Overclock one piece: the world slows to a crawl and it dashes one square at a time in any direction, like a king, leaving an afterimage on every square it leaves. 3⚡ starts it with 1 step; every extra ⚡ you put in adds one more.', rules: ['3⚡ = 1 step, +1 step per extra ⚡', 'Any piece but pawns', 'Steps like a king', 'No energy while overclocked', 'Can’t capture rooks or queens', 'Check ends it'] },
+    desc: 'Overclock a pawn: the world slows to a crawl and it dashes one square at a time in any direction, like a king, leaving a trail of afterimages. 3⚡ starts it with 1 step; every extra ⚡ you put in adds one more.', rules: ['3⚡ = 1 step, +1 step per extra ⚡', 'Pawns only', 'Steps like a king', 'Not onto its own back rank', 'No energy while overclocked', 'Can’t capture rooks or queens', 'Promotion or check ends it'] },
   { key: 'rasengan', tier: 2, name: 'Rasengan', series: 'naruto', cost: 8, cd: 4, steps: ['enemy'],
     desc: 'A spinning sphere grinds an enemy piece next to yours into dust, and the blast pushes the enemy pieces around it one square away.', rules: ['Touch range', 'Not the queen', 'Pushes neighbours'] },
   { key: 'thunderclap', tier: 2, name: 'Thunderclap and Flash', series: 'ds', cost: 8, cd: 5, steps: ['own', 'dest'],
@@ -334,25 +334,30 @@ function finalize(chess, origFen, color) {
 }
 
 /**
- * Sandevistan: the overclocked piece steps one square in any direction, like a
- * king. It can take anything but kings, rooks and queens, and can't leave its
- * own king in check.
+ * Sandevistan: the overclocked pawn steps one square in any direction, like a
+ * king. It can't step onto its own back rank, reaching the far rank promotes it,
+ * it can take anything but kings, rooks and queens, and can't leave its own king
+ * in check.
  */
-export function sandySteps(fen, from, color) {
+export function sandySteps(fen, from, color, promotion = 'q') {
   const chess = new Chess(fen);
   const q = chess.get(from);
-  if (!q || q.color !== color || q.type === 'p') return [];
+  if (!q || q.color !== color || q.type !== 'p') return [];
+  const ownBack = color === 'w' ? '1' : '8';
+  const farRank = color === 'w' ? '8' : '1';
   const out = [];
   for (const to of around(from)) {
+    if (to[1] === ownBack) continue;
     const t = chess.get(to);
     if (t && (t.color === color || t.type === 'k' || t.type === 'r' || t.type === 'q')) continue;
+    const promo = to[1] === farRank ? promotion : null;
     const c = new Chess(fen);
     c.remove(from);
     if (t) c.remove(to);
-    c.put(q, to);
+    c.put(promo ? { type: promo, color } : q, to);
     const after = finalize(c, fen, color);
     if (validate(after, color)) continue;
-    out.push({ from, to, after, piece: q.type, captured: t ? t.type : undefined, check: exposed(after, other(color)) });
+    out.push({ from, to, after, piece: 'p', promotion: promo || undefined, captured: t ? t.type : undefined, check: exposed(after, other(color)) });
   }
   return out;
 }
@@ -480,7 +485,7 @@ function rawTargets(key, fen, color, picks = []) {
     case 'spiritbomb':
       return ALL.filter(s => area(s, 1).some(a => isEnemy(chess, a, color)));
     case 'sandevistan':
-      return ownType(['k', 'q', 'r', 'b', 'n']).filter(s => sandySteps(fen, s, color).length);
+      return ownType(['p']).filter(s => sandySteps(fen, s, color).length);
     case 'rasengan':
       return enemy(NOT_QUEEN).filter(s => touching(chess, s, color));
     case 'thunderclap':
