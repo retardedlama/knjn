@@ -2265,7 +2265,6 @@ function illResolve(key, picks, opts = {}) {
     freezeSq: (r.freeze || []).map(f => f.sq),
     pieceCls: pieceCls(beforeBoard, r.to),
     fromCls: pieceCls(beforeBoard, r.from),
-    seriesColor: SERIES[p.series].color,
     tier: p.tier,
     holdMs: FX_HOLD[key] || 0,
     afterCls: r.fen && r.to ? pieceCls(new Chess(r.fen), r.to) : null,

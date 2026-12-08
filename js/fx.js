@@ -241,59 +241,6 @@ export class FxEngine {
     return this.decals.length > 0;
   }
 
-  // ---------------------------------------------------------------- activation cut-in
-
-  // an anime cut-in: a slanted band in the power's colour sweeps across the board with speed
-  // lines and a glowing silhouette of the piece that used it
-  cutIn(color, cls) {
-    const s = this.s;
-    const W = this.w;
-    const img = cls && this.silhouette(cls, '#ffffff');
-    const glowImg = cls && this.silhouette(cls, color);
-    const lines = Array.from({ length: 16 }, () => ({ y: rand(-0.5, 0.5), l: rand(0.2, 0.6), v: rand(1.5, 3), o: rand(0, 1) }));
-    this.add((ctx, t, k) => {
-      const h = s * 1.25;
-      const reveal = ease.out(clamp01(k / 0.25));
-      const leave = clamp01((k - 0.7) / 0.3);
-      ctx.translate(W / 2, W * 0.5);
-      ctx.rotate(-0.22);
-      ctx.beginPath();
-      ctx.rect(-W + W * 2 * ease.in(leave), -h / 2, W * 2 * reveal - W * 2 * ease.in(leave), h);
-      ctx.clip();
-      ctx.globalAlpha = 0.88;
-      const g = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
-      g.addColorStop(0, '#07070b');
-      g.addColorStop(0.16, color);
-      g.addColorStop(0.5, color);
-      g.addColorStop(0.84, color);
-      g.addColorStop(1, '#07070b');
-      ctx.fillStyle = g;
-      ctx.fillRect(-W, -h / 2, W * 2, h);
-      // a darker core so the silhouette pops, and bright rails along the edges
-      ctx.globalAlpha = 0.35;
-      ctx.fillStyle = '#000';
-      ctx.fillRect(-W, -h * 0.26, W * 2, h * 0.52);
-      ctx.globalAlpha = 0.95;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-W, -h * 0.42, W * 2, Math.max(1, s * 0.02));
-      ctx.fillRect(-W, h * 0.42 - Math.max(1, s * 0.02), W * 2, Math.max(1, s * 0.02));
-      // speed lines racing across the band
-      ctx.globalAlpha = 0.75;
-      ctx.fillStyle = '#ffffff';
-      for (const ln of lines) {
-        const x = (((ln.o - t * ln.v) % 1) + 1) % 1;
-        ctx.fillRect(-W + x * W * 2.4 - W * 0.2, ln.y * h * 0.8, ln.l * W * 0.5, Math.max(1, s * 0.012));
-      }
-      if (img) {
-        const px = -W * 0.18 + k * s * 0.6;
-        const sz = h * 1.15;
-        ctx.globalAlpha = 0.9;
-        ctx.drawImage(glowImg, px - sz / 2 - s * 0.05, -sz / 2 + h * 0.08, sz, sz);
-        ctx.drawImage(img, px - sz / 2, -sz / 2 + h * 0.08, sz, sz);
-      }
-    }, 0.6);
-  }
-
   drawParticles(ctx, dt) {
     const keep = [];
     for (const p of this.parts) {
@@ -2389,10 +2336,6 @@ export class FxEngine {
     const P = sq => this.pos(sq);
     const mid = { x: W / 2, y: W / 2 };
     const kingP = d.king ? P(d.king) : mid;
-    if (d.seriesColor) {
-      const mine = d.color === 'w' ? 'white' : 'black';
-      this.cutIn(d.seriesColor, d.fromCls && d.fromCls.startsWith(mine) ? d.fromCls : `${mine} king`);
-    }
     for (const sq of d.removed || []) this.scorch(sq, (d.holdMs || 300) / 1000);
     // destroyed pieces stay on the board until the hit, then shatter (powers that time their
     // own hits do it themselves)
