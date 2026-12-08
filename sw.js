@@ -3,7 +3,7 @@
 // without a connection. Files are served from the cache and refreshed in the
 // background, so updates arrive on the next launch. Bump VERSION to force a
 // full refresh.
-const VERSION = 'opening-trainer-v29';
+const VERSION = 'opening-trainer-v30';
 const FILES = [
   './',
   'index.html',

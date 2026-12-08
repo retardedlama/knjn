@@ -2656,6 +2656,13 @@ function toggleFav(id) {
   renderSide();
 }
 
+// jump to a random opening in Learn mode
+function learnRandom() {
+  const pool = S.book.openings.filter(o => o.plies >= 2 && o.plies <= 16 && (!S.opening || o.id !== S.opening.id));
+  selectOpening(pool[Math.floor(Math.random() * pool.length)], 'learn');
+  closeDrawer();
+}
+
 function closeDrawer() {
   document.body.classList.remove('drawer');
 }
@@ -2767,6 +2774,7 @@ function bindEvents() {
     }
   });
   $('sideTabs').addEventListener('click', e => {
+    if (e.target.closest('#randomOpening')) return learnRandom();
     const b = e.target.closest('button[data-tab]');
     if (!b) return;
     S.sideTab = b.dataset.tab;
