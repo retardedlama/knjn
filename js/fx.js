@@ -774,25 +774,10 @@ export class FxEngine {
       c = document.createElement('canvas');
       c.width = c.height = px;
       const g = c.getContext('2d');
-      // dark rim: the shape in near-black, nudged in eight directions
-      const rim = document.createElement('canvas');
-      rim.width = rim.height = px;
-      const rg = rim.getContext('2d');
-      rg.drawImage(e.img, 0, 0, px, px);
-      rg.globalCompositeOperation = 'source-in';
-      rg.fillStyle = 'rgba(6,10,8,0.85)';
-      rg.fillRect(0, 0, px, px);
-      const o = Math.max(1, px * 0.03);
-      for (let i = 0; i < 8; i++) g.drawImage(rim, Math.cos((i / 8) * TAU) * o, Math.sin((i / 8) * TAU) * o);
-      // the coloured body on top
-      const body = document.createElement('canvas');
-      body.width = body.height = px;
-      const bg = body.getContext('2d');
-      bg.drawImage(e.img, 0, 0, px, px);
-      bg.globalCompositeOperation = 'source-in';
-      bg.fillStyle = color;
-      bg.fillRect(0, 0, px, px);
-      g.drawImage(body, 0, 0);
+      g.drawImage(e.img, 0, 0, px, px);
+      g.globalCompositeOperation = 'source-in';
+      g.fillStyle = color;
+      g.fillRect(0, 0, px, px);
       this.silhouettes.set(key, c);
     }
     return c;
@@ -808,39 +793,54 @@ export class FxEngine {
     this.wake();
   }
 
-  // the in-between frames of one step: copies of the piece from its start square towards
-  // where it landed, fainter the further back they are
-  drawStepFrames(ctx, step, alpha, t, drift = 0) {
+  // the in-between frames of one step: copies of the piece from its start square up to
+  // (not including) where it landed
+  stepFrames(step) {
     const s = this.s;
-    const color = SANDY_COLORS[step.idx % SANDY_COLORS.length];
-    const img = this.silhouette(step.cls, color);
     const A = this.pos(step.from);
     const B = this.pos(step.to);
     const n = Math.max(4, Math.round((Math.hypot(B.x - A.x, B.y - A.y) / s) * 4));
+    return Array.from({ length: n }, (_, i) => ({ x: A.x + (B.x - A.x) * (i / n), y: A.y + (B.y - A.y) * (i / n), f: i / n }));
+  }
+
+  drawFrame(ctx, step, x, y, alpha) {
+    const s = this.s;
+    const color = SANDY_COLORS[step.idx % SANDY_COLORS.length];
+    const img = this.silhouette(step.cls, color);
+    ctx.globalAlpha = alpha * 0.25;
+    ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.55, y - s * 0.55, s * 1.1, s * 1.1);
+    ctx.globalAlpha = alpha;
+    if (img) ctx.drawImage(img, x - s / 2, y - s / 2, s, s);
+    else ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.38, y - s * 0.38, s * 0.76, s * 0.76);
+  }
+
+  // while the Sandevistan lasts every frame stays solid; a new step's frames appear one
+  // after another as the piece dashes through
+  drawStepFrames(ctx, step, t) {
     const age = step.t0 == null ? 1 : (t - step.t0) / 0.22;
     ctx.save();
-    for (let i = 0; i < n; i++) {
-      const f = i / n;
-      if (f > age) break;
-      const x = A.x + (B.x - A.x) * f;
-      const y = A.y + (B.y - A.y) * f - drift;
-      const a = alpha * (0.78 + 0.22 * f);
-      ctx.globalAlpha = a * 0.3;
-      ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.55, y - s * 0.55, s * 1.1, s * 1.1);
-      ctx.globalAlpha = a;
-      if (img) ctx.drawImage(img, x - s / 2, y - s / 2, s, s);
-      else ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.38, y - s * 0.38, s * 0.76, s * 0.76);
+    for (const fr of this.stepFrames(step)) {
+      if (fr.f > age) break;
+      this.drawFrame(ctx, step, fr.x, fr.y, 1);
     }
     ctx.restore();
   }
 
-  // time resumes: the whole path fades out, oldest steps first
+  // time resumes: the trail disappears frame by frame through each step, oldest first,
+  // catching up to the piece
   fadeTrail(trail) {
-    const n = trail.length;
-    trail.forEach((step, i) => {
-      const done = { ...step, t0: null };
-      this.add((ctx, t, k) => this.drawStepFrames(ctx, done, 1 - k, this.time, k * this.s * 0.12), 0.5 + 0.5 * ((i + 1) / n));
-    });
+    const frames = [];
+    for (const step of trail) for (const fr of this.stepFrames(step)) frames.push({ step, ...fr });
+    const total = frames.length;
+    if (!total) return;
+    const dur = Math.min(1.6, 0.3 + total * 0.035);
+    this.add((ctx, t, k) => {
+      const cut = k * (total + 2);
+      for (let j = 0; j < total; j++) {
+        const a = clamp01(j - cut + 1);
+        if (a > 0) this.drawFrame(ctx, frames[j].step, frames[j].x, frames[j].y, a);
+      }
+    }, dur);
   }
 
   // ---------------------------------------------------------------- detailed drawings
@@ -1122,11 +1122,10 @@ export class FxEngine {
       }
       ctx.restore();
     }
-    const trail = st.sandyTrail || [];
-    trail.forEach((step, i) => {
+    for (const step of st.sandyTrail || []) {
       any = true;
-      this.drawStepFrames(ctx, step, Math.max(0.6, 1 - (trail.length - 1 - i) * 0.04), t);
-    });
+      this.drawStepFrames(ctx, step, t);
+    }
     if (st.sandy) {
       any = true;
       const { x, y } = this.pos(st.sandy);
