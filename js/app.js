@@ -8,7 +8,7 @@ import { progress, MASTERY_LABELS } from './progress.js';
 import { sound } from './sound.js';
 import { CLASSES, CLASS_ORDER, classifyMove, glyphIcon, boardGlyph } from './classify.js';
 import { explainLabel } from './reasons.js';
-import { POWERS, POWER, SERIES, TIERS, targets as powerTargets, usable as powerUsable, applyPower, swapTurn, restrictedMoves, resolveDelayed, legalUcis, aroundSquares } from './powers.js';
+import { POWERS, POWER, SERIES, TIERS, targets as powerTargets, usable as powerUsable, applyPower, swapTurn, sandySteps, restrictedMoves, resolveDelayed, legalUcis, aroundSquares } from './powers.js';
 import { FxEngine } from './fx.js';
 
 const $ = id => document.getElementById(id);
@@ -235,7 +235,11 @@ function syncBoard() {
   const G = S.mode === 'illegal' ? S.ill : null;
   if (G) {
     for (const e of G.exhausted) dests.delete(e.sq);
-    if (G.sandy && G.timeStop > 0) for (const k of [...dests.keys()]) if (k !== G.sandy) dests.delete(k);
+    // Sandevistan: only the overclocked piece moves, one square at a time like a king
+    if (G.sandy && G.timeStop > 0 && movable) {
+      dests.clear();
+      dests.set(G.sandy, sandySteps(fen, G.sandy, G.c).map(st => st.to));
+    }
   }
   cg.set({
     fen,
@@ -264,6 +268,7 @@ function onBoardMove(orig, dest) {
 }
 
 function userMove(from, to, promotion) {
+  if (S.mode === 'illegal' && S.ill && S.ill.sandy && S.ill.timeStop > 0) return illSandyStep(from, to);
   let m;
   try {
     m = new Chess(fenAt(S.ply)).move({ from, to, promotion });
@@ -276,6 +281,22 @@ function userMove(from, to, promotion) {
   if (S.mode === 'play' && S.play) return gameMove(m);
   if (S.mode === 'illegal' && S.ill) return illMove(m);
   freeMove(m);
+}
+
+// a Sandevistan step isn't a legal chess move, so build the move record by hand
+function illSandyStep(from, to) {
+  const G = S.ill;
+  const fen = fenAt(S.ply);
+  const st = sandySteps(fen, from, G.c).find(x => x.to === to);
+  if (from !== G.sandy || !st) {
+    syncBoard();
+    return;
+  }
+  const letter = st.piece.toUpperCase();
+  const mate = st.check && new Chess(st.after).isCheckmate();
+  const san = `${letter}${st.captured ? 'x' : ''}${to}${mate ? '#' : st.check ? '+' : ''}`;
+  stopAuto();
+  illMove({ san, from, to, piece: st.piece, color: G.c, captured: st.captured, flags: st.captured ? 'c' : 'n', before: fen, after: st.after, lan: from + to });
 }
 
 // Learn / explore / play-setup: follow the existing line if the move matches,
@@ -1499,7 +1520,7 @@ function quizPanel() {
 
 // ---------------------------------------------------------------- illegal mode
 
-const ILL_MAX_ENERGY = 20;
+const ILL_MAX_ENERGY = 50;
 const PIECE_NAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 // chessground piece classes ("white knight"), used by the canvas effects to draw tinted copies
 const pieceCls = (chess, sq) => {
@@ -1639,11 +1660,11 @@ function illMove(m) {
   playMoveSound(m);
   illRemap([[m.from, m.to], ...castleRookMove(m)], capturedSquare(m));
   if (sandyMove) {
-    // the square it just left keeps one afterimage, in the next colour of the palette
-    const idx = G.sandyN || 0;
-    G.sandyTrail = (G.sandyTrail || []).concat({ sq: m.from, cls: `${m.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[m.piece]}`, idx });
-    getFx().sandyStep(m.from, m.to, idx);
-    G.sandyN = idx + 1;
+    // each step leaves a run of afterimage frames along its path, in the next colour of the palette
+    const step = { from: m.from, to: m.to, cls: `${m.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[m.piece]}`, idx: G.sandyN || 0 };
+    G.sandyTrail = (G.sandyTrail || []).concat(step);
+    getFx().sandyStep(step);
+    G.sandyN = step.idx + 1;
   } else {
     G.energy = Math.min(ILL_MAX_ENERGY, G.energy + 1 + (m.captured ? CAPTURE_ENERGY[m.captured] : 0));
   }
@@ -1653,7 +1674,7 @@ function illMove(m) {
     G.timeStop--;
     const ended = m.san.includes('+') || new Chess(m.after).isGameOver();
     // Sandevistan ends early if the overclocked piece has nowhere left to go
-    const stuck = G.sandy && !new Chess(swapTurn(m.after)).moves({ square: G.sandy }).length;
+    const stuck = G.sandy && !sandySteps(swapTurn(m.after), G.sandy, G.c).length;
     if (G.timeStop > 0 && !ended && !stuck) {
       S.moves.push({ san: '…', power: 'frozen', color: m.color === 'w' ? 'b' : 'w', before: m.after, after: swapTurn(m.after) });
       S.ply = S.moves.length;
@@ -1943,7 +1964,7 @@ function renderAimBar() {
   const amount = p.scalable
     ? `<div class="aim-amt" title="Energy to pour in">
         <button data-aim="less" aria-label="Less energy" ${spend <= p.cost ? 'disabled' : ''}>−</button>
-        <span><b>${spend}⚡</b><i>${spend - 2} move${spend - 2 === 1 ? '' : 's'}</i></span>
+        <span><b>${spend}⚡</b><i>${spend - 2} step${spend - 2 === 1 ? '' : 's'}</i></span>
         <button data-aim="more" aria-label="More energy" ${spend >= G.energy ? 'disabled' : ''}>+</button>
       </div>`
     : '';
@@ -2148,7 +2169,7 @@ function illegalPanel() {
   if (G.over) status = `<div class="status"><span class="ic ${G.result === 'win' ? 'good' : G.result === 'loss' ? 'bad' : 'turn'}">${G.result === 'win' ? '✓' : G.result === 'loss' ? '✗' : '½'}</span>${esc(G.over)}</div>`;
   else if (G.target) status = `<div class="status"><span class="ic turn" style="background:${SERIES[POWER[G.target.key].series].color}">⚡</span>Aiming ${esc(POWER[G.target.key].name)}: check the preview, then Activate</div>`;
   else if (G.thinking) status = `<div class="status"><span class="ic turn ${G.c === 'w' ? 'b' : 'w'}"></span>Stockfish is thinking…</div>`;
-  else if (G.timeStop > 0 && G.sandy) status = `<div class="status"><span class="ic turn" style="background:#22e6b0">≫</span>Sandevistan: move the ${esc(PIECE_NAME[chess.get(G.sandy) ? chess.get(G.sandy).type : 'n'])} on ${G.sandy} (${G.timeStop} move${G.timeStop === 1 ? '' : 's'} left)</div>`;
+  else if (G.timeStop > 0 && G.sandy) status = `<div class="status"><span class="ic turn" style="background:#22e6b0">≫</span>Sandevistan: step the ${esc(PIECE_NAME[chess.get(G.sandy) ? chess.get(G.sandy).type : 'n'])} on ${G.sandy} one square (${G.timeStop} step${G.timeStop === 1 ? '' : 's'} left)</div>`;
   else if (G.timeStop > 0) status = `<div class="status"><span class="ic turn" style="background:#e0a321">⏸</span>Time is stopped: ${G.timeStop} move${G.timeStop === 1 ? '' : 's'} left</div>`;
   else status = `<div class="status"><span class="ic turn ${G.c}"></span>${myTurn ? `Your move${chess.inCheck() ? ' — you are in check!' : ''}` : 'Waiting…'}</div>`;
   const maxT = list => Math.max(...list.map(e => e.turns));

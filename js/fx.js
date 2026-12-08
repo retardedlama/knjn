@@ -32,9 +32,9 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
   };
 }
 
-// Sandevistan (Edgerunners): the afterimage trail runs through a neon spectrum,
-// one colour per overclocked move: green, yellow, orange, red, magenta, violet, cyan
-export const SANDY_COLORS = ['#00ff9c', '#fcee0a', '#ff8a00', '#ff003c', '#ff2bd6', '#8a2eff', '#00f0ff'];
+// Sandevistan (Edgerunners): the afterimage trail runs through the spectrum, one colour
+// per overclocked step, in deep tones: green, gold, orange, crimson, magenta, violet, teal
+export const SANDY_COLORS = ['#00a35c', '#c7a200', '#cc5600', '#b3002d', '#a0108a', '#5a1ab5', '#00809f'];
 
 export class FxEngine {
   constructor(wrap, board, orientation, state) {
@@ -55,6 +55,10 @@ export class FxEngine {
     this.time = 0;
     this.resize();
     if ('ResizeObserver' in window) new ResizeObserver(() => this.resize()).observe(wrap);
+    // piece art for tinted copies (Sandevistan afterimages), ready before it's needed
+    setTimeout(() => {
+      for (const c of ['white', 'black']) for (const p of ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn']) this.pieceImg(`${c} ${p}`);
+    }, 300);
   }
 
   resize() {
@@ -727,8 +731,10 @@ export class FxEngine {
   // the board's own piece artwork, so effects can draw tinted copies of real pieces
   pieceImg(cls) {
     if (!this.pieceImgs) this.pieceImgs = new Map();
-    if (this.pieceImgs.has(cls)) return this.pieceImgs.get(cls);
-    const entry = { img: null };
+    const known = this.pieceImgs.get(cls);
+    // a lookup that found no artwork (styles not ready yet) is retried after a second
+    if (known && (known.img || known.loading || performance.now() - known.failedAt < 1000)) return known;
+    const entry = { img: null, loading: false, failedAt: 0 };
     this.pieceImgs.set(cls, entry);
     const el = document.createElement('piece');
     el.className = cls;
@@ -739,11 +745,19 @@ export class FxEngine {
     const m = /url\(["']?(.*?)["']?\)$/.exec(bg || '');
     if (m) {
       const img = new Image();
+      entry.loading = true;
       img.onload = () => {
         entry.img = img;
+        entry.loading = false;
         this.wake();
       };
+      img.onerror = () => {
+        entry.loading = false;
+        entry.failedAt = performance.now();
+      };
       img.src = m[1];
+    } else {
+      entry.failedAt = performance.now();
     }
     return entry;
   }
@@ -760,57 +774,72 @@ export class FxEngine {
       c = document.createElement('canvas');
       c.width = c.height = px;
       const g = c.getContext('2d');
-      g.drawImage(e.img, 0, 0, px, px);
-      g.globalCompositeOperation = 'source-in';
-      g.fillStyle = color;
-      g.fillRect(0, 0, px, px);
+      // dark rim: the shape in near-black, nudged in eight directions
+      const rim = document.createElement('canvas');
+      rim.width = rim.height = px;
+      const rg = rim.getContext('2d');
+      rg.drawImage(e.img, 0, 0, px, px);
+      rg.globalCompositeOperation = 'source-in';
+      rg.fillStyle = 'rgba(6,10,8,0.85)';
+      rg.fillRect(0, 0, px, px);
+      const o = Math.max(1, px * 0.03);
+      for (let i = 0; i < 8; i++) g.drawImage(rim, Math.cos((i / 8) * TAU) * o, Math.sin((i / 8) * TAU) * o);
+      // the coloured body on top
+      const body = document.createElement('canvas');
+      body.width = body.height = px;
+      const bg = body.getContext('2d');
+      bg.drawImage(e.img, 0, 0, px, px);
+      bg.globalCompositeOperation = 'source-in';
+      bg.fillStyle = color;
+      bg.fillRect(0, 0, px, px);
+      g.drawImage(body, 0, 0);
       this.silhouettes.set(key, c);
     }
     return c;
   }
 
-  // one Sandevistan step: a neon streak in this move's colour (the afterimage itself
-  // stays on the square it left, drawn by the persistent layer)
-  sandyStep(from, to, index = 0) {
-    const A = this.pos(from);
-    const B = this.pos(to);
-    const s = this.s;
-    const color = SANDY_COLORS[index % SANDY_COLORS.length];
-    this.add((ctx, t, k) => {
-      ctx.globalAlpha = 1 - k;
-      this.glowStroke(ctx, () => {
-        ctx.beginPath();
-        ctx.moveTo(A.x, A.y);
-        ctx.lineTo(B.x, B.y);
-      }, color, Math.max(1, s * 0.05 * (1 - k * 0.6)));
-    }, 0.4);
-    this.shock(A.x, A.y, { r1: 0.7, color, width: 0.03, dur: 0.35 });
-    this.sparks(B.x, B.y, [color, '#ffffff'], 10, 0.7);
+  // one Sandevistan step: the frames along its path appear one after another as the
+  // piece dashes through (they stay while the Sandevistan lasts)
+  sandyStep(step) {
+    step.t0 = this.time;
+    const B = this.pos(step.to);
+    const color = SANDY_COLORS[step.idx % SANDY_COLORS.length];
+    this.sparks(B.x, B.y, [color], 6, 0.5);
+    this.wake();
   }
 
-  // one afterimage: a neon copy of the piece in its palette colour
-  drawAfterimage(ctx, e, alpha, t, drift = 0) {
+  // the in-between frames of one step: copies of the piece from its start square towards
+  // where it landed, fainter the further back they are
+  drawStepFrames(ctx, step, alpha, t, drift = 0) {
     const s = this.s;
-    const color = SANDY_COLORS[e.idx % SANDY_COLORS.length];
-    const img = this.silhouette(e.cls, color);
-    const { x, y } = this.pos(e.sq);
+    const color = SANDY_COLORS[step.idx % SANDY_COLORS.length];
+    const img = this.silhouette(step.cls, color);
+    const A = this.pos(step.from);
+    const B = this.pos(step.to);
+    const n = Math.max(4, Math.round((Math.hypot(B.x - A.x, B.y - A.y) / s) * 4));
+    const age = step.t0 == null ? 1 : (t - step.t0) / 0.22;
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = alpha * 0.35;
-    ctx.drawImage(this.sprite(color), x - s * 0.6, y - s * 0.6 - drift, s * 1.2, s * 1.2);
-    if (img) {
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = alpha * (0.72 + 0.08 * Math.sin(t * 14 + e.idx));
-      ctx.drawImage(img, x - s / 2, y - s / 2 - drift, s, s);
+    for (let i = 0; i < n; i++) {
+      const f = i / n;
+      if (f > age) break;
+      const x = A.x + (B.x - A.x) * f;
+      const y = A.y + (B.y - A.y) * f - drift;
+      const a = alpha * (0.78 + 0.22 * f);
+      ctx.globalAlpha = a * 0.3;
+      ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.55, y - s * 0.55, s * 1.1, s * 1.1);
+      ctx.globalAlpha = a;
+      if (img) ctx.drawImage(img, x - s / 2, y - s / 2, s, s);
+      else ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.38, y - s * 0.38, s * 0.76, s * 0.76);
     }
     ctx.restore();
   }
 
-  // time resumes: every afterimage of the trail fades out, newest last
+  // time resumes: the whole path fades out, oldest steps first
   fadeTrail(trail) {
     const n = trail.length;
-    trail.forEach((e, i) => {
-      this.add((ctx, t, k) => this.drawAfterimage(ctx, e, 1 - k, this.time, k * this.s * 0.15), 0.6 + 0.5 * ((i + 1) / n));
+    trail.forEach((step, i) => {
+      const done = { ...step, t0: null };
+      this.add((ctx, t, k) => this.drawStepFrames(ctx, done, 1 - k, this.time, k * this.s * 0.12), 0.5 + 0.5 * ((i + 1) / n));
     });
   }
 
@@ -1093,18 +1122,18 @@ export class FxEngine {
       }
       ctx.restore();
     }
-    for (const e of st.sandyTrail || []) {
+    const trail = st.sandyTrail || [];
+    trail.forEach((step, i) => {
       any = true;
-      this.drawAfterimage(ctx, e, 1, t);
-    }
+      this.drawStepFrames(ctx, step, Math.max(0.6, 1 - (trail.length - 1 - i) * 0.04), t);
+    });
     if (st.sandy) {
       any = true;
       const { x, y } = this.pos(st.sandy);
       const color = SANDY_COLORS[(st.sandyIdx || 0) % SANDY_COLORS.length];
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.45 + 0.15 * Math.sin(t * 9);
-      ctx.drawImage(this.sprite(color), x - s * 0.8, y - s * 0.8, s * 1.6, s * 1.6);
+      ctx.globalAlpha = 0.35 + 0.1 * Math.sin(t * 9);
+      ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.7, y - s * 0.7, s * 1.4, s * 1.4);
       const img = st.sandyCls && this.silhouette(st.sandyCls, color);
       if (img) {
         // a jittering copy, as if the piece is already a step ahead of time
@@ -2490,13 +2519,12 @@ export class FxEngine {
       case 'sandevistan': {
         const p = P(d.to);
         if (d.pieceCls) this.pieceImg(d.pieceCls);
-        this.flash('#2a7bff', { dur: 0.4, alpha: 0.4 });
+        this.flash('#0d6b35', { dur: 0.45, alpha: 0.45 });
         // glitch: RGB slices tear across the board for a moment
         const bars = Array.from({ length: 10 }, () => ({ y: rand(0, W), h: rand(0.04, 0.16) * s, o: rand(-0.4, 0.4) * s, c: pick(SANDY_COLORS) }));
         this.add((ctx, t, k) => {
           if (Math.floor(t * 30) % 2) return;
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = (1 - k) * 0.5;
+          ctx.globalAlpha = (1 - k) * 0.45;
           for (const bar of bars) {
             ctx.fillStyle = bar.c;
             ctx.fillRect(bar.o * (1 - k), bar.y, W, bar.h);
@@ -2508,7 +2536,7 @@ export class FxEngine {
           for (let y = 0; y < W; y += 4) ctx.fillRect(0, y, W, 1.5);
         }, 0.9);
         for (let i = 0; i < 3; i++) this.shock(p.x, p.y, { r1: 2 + i, color: SANDY_COLORS[i * 2], width: 0.03, delay: i * 0.08 });
-        this.sparks(p.x, p.y, SANDY_COLORS, 26, 1);
+        this.sparks(p.x, p.y, SANDY_COLORS, 18, 0.9);
         break;
       }
 
