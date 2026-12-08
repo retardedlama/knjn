@@ -1616,7 +1616,7 @@ const CAPTURE_ENERGY = { p: 1, n: 2, b: 2, r: 3, q: 4 };
 const illFen = () => fenAt(S.moves.length);
 let fxEngine = null;
 // powers whose animation winds up before the hit: Stockfish waits for the impact
-const FX_HOLD = { kamehameha: 1000, rasengan: 700, jajanken: 1000 };
+const FX_HOLD = { kamehameha: 1000, rasengan: 700, jajanken: 1000, ora: 1250, rocket: 650 };
 let fxHoldUntil = 0;
 const getFx = () =>
   fxEngine ||

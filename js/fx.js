@@ -695,29 +695,143 @@ export class FxEngine {
     }, dur, delay);
   }
 
-  fist(ctx, x, y, size, ang, color) {
+  // a clenched fist pointing along +x: a shaded back of the hand, four curled fingers with
+  // knuckle highlights, the thumb folded across them, and the wrist (with an optional cuff)
+  fist(ctx, x, y, size, ang, color, { cuff = null, outline = 'rgba(20,10,40,.9)', glow = null } = {}) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(ang);
     const s = size;
-    ctx.fillStyle = color;
-    ctx.strokeStyle = 'rgba(20,10,40,.9)';
-    ctx.lineWidth = Math.max(1, s * 0.06);
-    ctx.beginPath();
-    ctx.roundRect(-s * 0.55, -s * 0.42, s * 0.9, s * 0.84, s * 0.22);
-    ctx.fill();
-    ctx.stroke();
-    for (let i = 0; i < 4; i++) {
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1, s * 0.055);
+    ctx.strokeStyle = outline;
+    const shade = ctx.createLinearGradient(0, -s * 0.45, 0, s * 0.45);
+    shade.addColorStop(0, 'rgba(255,255,255,0.5)');
+    shade.addColorStop(0.38, 'rgba(255,255,255,0)');
+    shade.addColorStop(0.72, 'rgba(0,0,0,0.1)');
+    shade.addColorStop(1, 'rgba(0,0,0,0.4)');
+    const part = (x0, y0, w, h, r, fill = color) => {
       ctx.beginPath();
-      ctx.arc(s * 0.38, -s * 0.31 + i * s * 0.21, s * 0.13, 0, TAU);
+      ctx.roundRect(x0, y0, w, h, r);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.fillStyle = shade;
       ctx.fill();
       ctx.stroke();
+    };
+    part(-s * 0.86, -s * 0.22, s * 0.4, s * 0.44, s * 0.08);
+    if (cuff) part(-s * 0.7, -s * 0.27, s * 0.17, s * 0.54, s * 0.06, cuff);
+    if (glow) {
+      ctx.shadowColor = glow;
+      ctx.shadowBlur = s * 0.45;
     }
-    ctx.beginPath();
-    ctx.ellipse(-s * 0.05, s * 0.36, s * 0.3, s * 0.13, 0.2, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
+    part(-s * 0.54, -s * 0.42, s * 0.74, s * 0.84, s * 0.26);
+    ctx.shadowBlur = 0;
+    for (let i = 0; i < 4; i++) part(s * 0.05, -s * 0.42 + i * s * 0.205, s * 0.42, s * 0.2, s * 0.1);
+    ctx.save();
+    ctx.translate(s * 0.02, s * 0.25);
+    ctx.rotate(-0.22);
+    part(-s * 0.3, -s * 0.085, s * 0.46, s * 0.17, s * 0.085);
     ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = Math.max(1, s * 0.035);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.arc(s * 0.36, -s * 0.32 + i * s * 0.205, s * 0.065, -1.4, -0.25);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // a guardian spirit rising behind a piece: a see-through bust with glowing eyes, wreathed
+  // in flickering aura
+  guardian(x, y, { dur = 1.3, color = '#9b7bff', delay = 0 } = {}) {
+    const s = this.s;
+    const S = s * 1.55;
+    const tongues = Array.from({ length: 18 }, (_, i) => ({ a: (i / 18) * TAU, ph: rand(0, TAU), h: rand(0.45, 1) }));
+    const tint = a => {
+      const n = parseInt(color.slice(1), 16);
+      return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+    };
+    this.add((ctx, t, k) => {
+      const rise = ease.out(clamp01(k / 0.22));
+      const fade = k > 0.82 ? 1 - (k - 0.82) / 0.18 : 1;
+      const cx = x;
+      const cy = y + s * 0.3 * (1 - rise);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = color;
+      for (const tg of tongues) {
+        const bx = cx + Math.cos(tg.a) * S * 0.6;
+        const by = cy + S * 0.36 + Math.sin(tg.a) * S * 0.14;
+        const h = S * (0.45 + 0.4 * tg.h) * (0.7 + 0.3 * Math.sin(t * 15 + tg.ph)) * rise;
+        ctx.globalAlpha = fade * 0.16;
+        ctx.beginPath();
+        ctx.moveTo(bx - S * 0.11, by);
+        ctx.quadraticCurveTo(bx - S * 0.09, by - h * 0.6, bx + Math.sin(t * 9 + tg.ph) * S * 0.09, by - h);
+        ctx.quadraticCurveTo(bx + S * 0.09, by - h * 0.6, bx + S * 0.11, by);
+        ctx.fill();
+      }
+      const body = () => {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - S * 0.43, S * 0.16, S * 0.2, 0, 0, TAU);
+        ctx.moveTo(cx - S * 0.64, cy + S * 0.4);
+        ctx.quadraticCurveTo(cx - S * 0.62, cy - S * 0.08, cx - S * 0.3, cy - S * 0.14);
+        ctx.quadraticCurveTo(cx - S * 0.12, cy - S * 0.17, cx - S * 0.09, cy - S * 0.27);
+        ctx.lineTo(cx + S * 0.09, cy - S * 0.27);
+        ctx.quadraticCurveTo(cx + S * 0.12, cy - S * 0.17, cx + S * 0.3, cy - S * 0.14);
+        ctx.quadraticCurveTo(cx + S * 0.62, cy - S * 0.08, cx + S * 0.64, cy + S * 0.4);
+        ctx.closePath();
+      };
+      const g = ctx.createLinearGradient(0, cy - S * 0.65, 0, cy + S * 0.42);
+      g.addColorStop(0, tint(0.85));
+      g.addColorStop(0.55, tint(0.5));
+      g.addColorStop(0.92, tint(0));
+      ctx.globalAlpha = fade * rise;
+      ctx.globalCompositeOperation = 'source-over';
+      // a deep shadow body first so the spirit reads on light squares too
+      const sh = ctx.createLinearGradient(0, cy - S * 0.65, 0, cy + S * 0.42);
+      sh.addColorStop(0, 'rgba(40,14,100,0.7)');
+      sh.addColorStop(0.55, 'rgba(40,14,100,0.4)');
+      sh.addColorStop(1, 'rgba(40,14,100,0)');
+      body();
+      ctx.fillStyle = sh;
+      ctx.fill();
+      ctx.fillStyle = g;
+      ctx.globalAlpha = fade * rise * 0.7;
+      ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade * rise;
+      // the outline fades out toward the base (no hard edge along the bottom)
+      const og = ctx.createLinearGradient(0, cy - S * 0.65, 0, cy + S * 0.4);
+      og.addColorStop(0, '#d6c8ff');
+      og.addColorStop(0.6, tint(0.8));
+      og.addColorStop(1, tint(0));
+      ctx.strokeStyle = og;
+      ctx.lineWidth = s * 0.04;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = s * 0.3;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy - S * 0.43, S * 0.16, S * 0.2, 0, 0, TAU);
+      ctx.moveTo(cx - S * 0.64, cy + S * 0.4);
+      ctx.quadraticCurveTo(cx - S * 0.62, cy - S * 0.08, cx - S * 0.3, cy - S * 0.14);
+      ctx.quadraticCurveTo(cx - S * 0.12, cy - S * 0.17, cx - S * 0.09, cy - S * 0.27);
+      ctx.moveTo(cx + S * 0.09, cy - S * 0.27);
+      ctx.quadraticCurveTo(cx + S * 0.12, cy - S * 0.17, cx + S * 0.3, cy - S * 0.14);
+      ctx.quadraticCurveTo(cx + S * 0.62, cy - S * 0.08, cx + S * 0.64, cy + S * 0.4);
+      ctx.stroke();
+      // glowing eyes
+      ctx.globalAlpha = fade * rise;
+      ctx.shadowColor = '#ffffff';
+      ctx.shadowBlur = s * 0.2;
+      ctx.fillStyle = '#ffffff';
+      for (const ex of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(cx + ex * S * 0.065, cy - S * 0.45, S * 0.042, S * 0.016, ex * 0.3, 0, TAU);
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+    }, dur, delay);
   }
 
   // one tomoe (comma) at the origin; its tail sweeps toward +x
@@ -1612,42 +1726,79 @@ export class FxEngine {
       }
 
       case 'ora': {
-        // the original Ora Ora Rush: a barrage of purple fists
+        // Ora Ora Rush: a guardian spirit rises behind the piece and unleashes a barrage of
+        // fists, each with motion-blur ghosts, comic impact stars, then one huge finishing blow
         const from = P(d.from);
         const hits = (d.hits && d.hits.length ? d.hits : [d.from]).map(P);
+        const cx = hits.reduce((a, h) => a + h.x, 0) / hits.length;
+        const cy = hits.reduce((a, h) => a + h.y, 0) / hits.length;
+        // the guardian stands behind the piece, on the side away from its targets (straight up
+        // when the targets surround it), kept on the board
+        let dx = from.x - cx;
+        let dy = from.y - cy;
+        const dl = Math.hypot(dx, dy);
+        if (dl < s * 0.3) [dx, dy] = [0, -1];
+        else [dx, dy] = [dx / dl, dy / dl];
+        const gx = Math.min(W - s * 0.9, Math.max(s * 0.9, from.x + dx * s * 0.75));
+        const gy = Math.min(W - s * 0.5, Math.max(s * 1.1, from.y + dy * s * 0.75 - s * 0.2));
+        const top = { x: gx, y: gy - s * 0.15 };
+        this.guardian(gx, gy, { dur: 1.45, color: '#9b7bff' });
+        this.vignette('rgba(30,8,70,0.95)', { dur: 1.35, alpha: 0.5 });
+        this.speedLines(cx, cy, { dur: 0.9, delay: 0.15, color: 'rgba(205,185,255,0.85)', n: 40, inner: 1.1 });
+        const flyFist = (sx, sy, tx, ty, size, color, dur, delay, glow) => {
+          const ang = Math.atan2(ty - sy, tx - sx);
+          this.add((ctx, t, k) => {
+            const at = e => ({ x: sx + (tx - sx) * e, y: sy + (ty - sy) * e });
+            const e = ease.out(k);
+            ctx.globalAlpha = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
+            const base = ctx.globalAlpha;
+            // the arm: a streak of light back toward the guardian
+            const tail = at(Math.max(0, e - 0.45));
+            const head = at(e);
+            const g = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+            g.addColorStop(0, 'rgba(180,155,255,0)');
+            g.addColorStop(1, 'rgba(210,195,255,0.75)');
+            ctx.strokeStyle = g;
+            ctx.lineCap = 'round';
+            ctx.lineWidth = size * 0.4;
+            ctx.beginPath();
+            ctx.moveTo(tail.x, tail.y);
+            ctx.lineTo(head.x, head.y);
+            ctx.stroke();
+            // motion-blur ghosts trailing the fist
+            for (const [lag, a] of [[0.3, 0.18], [0.16, 0.38]]) {
+              const p = at(Math.max(0, e - lag));
+              ctx.globalAlpha = base * a;
+              this.fist(ctx, p.x, p.y, size, ang, color);
+            }
+            ctx.globalAlpha = base;
+            this.fist(ctx, head.x, head.y, size, ang, color, { glow });
+          }, dur, delay);
+        };
         let i = 0;
-        for (let wave = 0; wave < 16; wave++) {
+        for (let wave = 0; wave < 18; wave++) {
           for (const h of hits) {
-            const delay = wave * 0.045 + rand(0, 0.03);
-            const sx = from.x + rand(-0.4, 0.4) * s;
-            const sy = from.y + rand(-0.4, 0.4) * s;
-            const tx = h.x + rand(-0.25, 0.25) * s;
-            const ty = h.y + rand(-0.25, 0.25) * s;
-            const ang = Math.atan2(ty - sy, tx - sx);
-            const color = i++ % 2 ? '#8f6cff' : '#b49bff';
-            this.add((ctx, t, k) => {
-              const e = ease.out(k);
-              const x = sx + (tx - sx) * e;
-              const y = sy + (ty - sy) * e;
-              ctx.globalAlpha = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
-              ctx.strokeStyle = 'rgba(200,180,255,0.5)';
-              ctx.lineWidth = s * 0.12;
-              ctx.beginPath();
-              ctx.moveTo(sx + (tx - sx) * Math.max(0, e - 0.35), sy + (ty - sy) * Math.max(0, e - 0.35));
-              ctx.lineTo(x, y);
-              ctx.stroke();
-              this.fist(ctx, x, y, s * 0.42, ang, color);
-            }, 0.18, delay);
-            if (wave % 3 === 0) this.burst(tx, ty, ['#ffe14d', '#ffffff'], 5, 0.7, { delay: delay + 0.15, shape: 'star', scale: 1.4 });
+            const delay = 0.18 + wave * 0.04 + rand(0, 0.03);
+            const sx = top.x + rand(-0.7, 0.7) * s;
+            const sy = top.y + rand(-0.25, 0.4) * s;
+            const tx = h.x + rand(-0.22, 0.22) * s;
+            const ty = h.y + rand(-0.22, 0.22) * s;
+            flyFist(sx, sy, tx, ty, s * 0.48, i++ % 2 ? '#8f6cff' : '#b49bff', 0.17, delay);
+            if (wave % 2 === 0) this.starburst(tx, ty, { r: 0.38, color: pick(['#ffe14d', '#ff9f3d', '#ffffff']), points: 7, dur: 0.16, delay: delay + 0.13 });
           }
         }
+        // the finisher: one huge fist per target
+        hits.forEach(h => flyFist(top.x, top.y, h.x, h.y, s * 0.9, '#a78bff', 0.2, 0.98, '#e2d6ff'));
         setTimeout(() => {
           hits.forEach(h => {
-            this.ring(h.x, h.y, { r1: 1.6, color: '#ffe14d' });
+            this.starburst(h.x, h.y, { r: 1.35, color: '#ffcf3d', points: 12, dur: 0.38 });
+            this.shock(h.x, h.y, { r1: 2.2, color: '#ffe14d', width: 0.05 });
             this.burst(h.x, h.y, ['#ffe14d', '#ffffff', '#b49bff'], 18, 1.2);
+            this.shards(h.x, h.y, ['#d9ccff', '#8f6cff'], 6, { speed: 1.2 });
           });
+          this.impact(false);
           this.shake();
-        }, 760);
+        }, 1140);
         break;
       }
 
@@ -1734,50 +1885,135 @@ export class FxEngine {
       }
 
       case 'rocket': {
+        // Gum-Gum Rocket: the rubber arm winds back, twisting, then snaps out with air rings
+        // bursting along it, the fist smashes in, and the arm whips back with a wobble
         const a = P(d.from);
         const b = P(d.to);
         const ang = Math.atan2(b.y - a.y, b.x - a.x);
         const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const DUR = 1;
+        const HIT = 0.42; // fraction of DUR when the fist lands
+        this.holdVictims(d.victims, HIT * DUR * 1000);
+        const back = s * 0.55;
+        // arm reach over time: pulls back, launches, then springs home with a damped wobble
+        const reach = k => {
+          if (k < 0.24) return -back * ease.out(k / 0.24);
+          if (k < HIT) return -back + (len + back) * ease.expo((k - 0.24) / (HIT - 0.24));
+          const u = (k - HIT) / (1 - HIT);
+          return len * (1 - ease.in(u)) + Math.sin(u * 14) * s * 0.12 * (1 - u);
+        };
         this.add((ctx, t, k) => {
-          // a rubber whip: stretches out fast, snaps back
-          const ext = k < 0.4 ? ease.expo(k / 0.4) : 1 - ease.in((k - 0.4) / 0.6) * 0.95;
-          const L = len * ext;
+          const L = reach(k);
+          const launching = k >= 0.24 && k < HIT + 0.05;
           ctx.translate(a.x, a.y);
           ctx.rotate(ang);
-          const wob = (1 - ext) * s * 0.06;
-          const g = ctx.createLinearGradient(0, -s * 0.14, 0, s * 0.14);
-          g.addColorStop(0, '#9c5534');
-          g.addColorStop(0.45, '#f3c19a');
-          g.addColorStop(1, '#a35d3a');
+          // wind-up tremble, and a rubbery ripple along the arm that dies down
+          const shake = k < 0.24 ? Math.sin(t * 90) * s * 0.03 * (k / 0.24) : 0;
+          const wob = (k < HIT ? 0.02 : 0.07 * (1 - (k - HIT) / (1 - HIT))) * s;
+          const N = 18;
+          const pt = (i, side) => {
+            const f = i / N;
+            const w = s * (0.1 - f * 0.025);
+            return [L * f, side * w + Math.sin(f * 9 - t * 30) * wob * Math.sin(f * Math.PI) + shake * f];
+          };
+          const g = ctx.createLinearGradient(0, -s * 0.12, 0, s * 0.12);
+          g.addColorStop(0, '#8e4a2c');
+          g.addColorStop(0.4, '#f6c7a2');
+          g.addColorStop(0.6, '#e9ab82');
+          g.addColorStop(1, '#94502f');
           ctx.fillStyle = g;
+          ctx.strokeStyle = 'rgba(60,20,8,0.85)';
+          ctx.lineWidth = Math.max(1, s * 0.025);
           ctx.beginPath();
-          ctx.moveTo(0, -s * 0.08);
-          for (let i = 1; i <= 10; i++) ctx.lineTo((L * i) / 10, -s * (0.08 + i * 0.006) + Math.sin(i + t * 40) * wob);
-          ctx.lineTo(L + s * 0.18, 0);
-          for (let i = 10; i >= 0; i--) ctx.lineTo((L * i) / 10, s * (0.08 + i * 0.006) + Math.sin(i + t * 40) * wob);
+          for (let i = 0; i <= N; i++) ctx.lineTo(...pt(i, -1));
+          for (let i = N; i >= 0; i--) ctx.lineTo(...pt(i, 1));
           ctx.closePath();
           ctx.fill();
-          // the fist at the end of the stretched arm, like Ora Ora's
-          this.fist(ctx, L + s * 0.22, 0, s * 0.55, 0, '#f3c19a');
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = 0.6 * ext;
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 1;
-          for (let i = 0; i < 4; i++) {
-            const y = (i - 1.5) * s * 0.12;
+          ctx.stroke();
+          // twisted-rubber stripes coiling round the arm
+          const coil = Math.max(2, Math.floor(Math.abs(L) / (s * 0.22)));
+          ctx.strokeStyle = 'rgba(120,55,28,0.45)';
+          ctx.lineWidth = Math.max(1, s * 0.02);
+          for (let i = 1; i < coil; i++) {
+            const f = i / coil;
+            const [x0, y0] = pt(f * N, -1);
+            const [x1, y1] = pt(f * N, 1);
             ctx.beginPath();
-            ctx.moveTo(L * 0.2, y);
-            ctx.lineTo(L * 0.9, y);
+            ctx.moveTo(x0 - s * 0.05, y0 * 0.85);
+            ctx.quadraticCurveTo(x0 + s * 0.04, (y0 + y1) / 2, x1 + s * 0.05, y1 * 0.85);
             ctx.stroke();
           }
-        }, 0.7);
+          // stretch glint along the top of the arm
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.35 + 0.4 * (launching ? 1 : 0);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(1, s * 0.02);
+          ctx.beginPath();
+          for (let i = 1; i < N; i++) {
+            const [x, y] = pt(i, -1);
+            ctx.lineTo(x, y * 0.55);
+          }
+          ctx.stroke();
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          // the fist, with motion-blur ghosts while it flies
+          const fx = L + s * 0.24;
+          if (launching) {
+            for (const [lag, al] of [[0.5, 0.15], [0.26, 0.35]]) {
+              ctx.globalAlpha = al;
+              this.fist(ctx, fx - lag * s, 0, s * 0.6, 0, '#f6c7a2', { cuff: '#d8322f' });
+            }
+            ctx.globalAlpha = 1;
+            // speed streaks around the fist
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+            ctx.lineWidth = Math.max(1, s * 0.015);
+            for (let i = 0; i < 6; i++) {
+              const y = (i - 2.5) * s * 0.11;
+              ctx.beginPath();
+              ctx.moveTo(fx - s * (0.5 + (i % 3) * 0.25), y);
+              ctx.lineTo(fx - s * 0.2, y);
+              ctx.stroke();
+            }
+            ctx.globalCompositeOperation = 'source-over';
+          }
+          this.fist(ctx, fx + shake, 0, s * 0.6, 0, '#f6c7a2', { cuff: '#d8322f', glow: launching ? '#ffb36a' : null });
+        }, DUR);
+        // air rings bursting along the arm as it launches
+        for (let i = 0; i < 3; i++) {
+          const f = 0.3 + i * 0.25;
+          const ax = a.x + (b.x - a.x) * f;
+          const ay = a.y + (b.y - a.y) * f;
+          const delay = DUR * (0.24 + (HIT - 0.24) * f * 0.8);
+          this.add((ctx, t, k) => {
+            ctx.translate(ax, ay);
+            ctx.rotate(ang);
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = (1 - k) * 0.8;
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = Math.max(1, s * 0.03 * (1 - k));
+            ctx.beginPath();
+            ctx.ellipse(-k * s * 0.3, 0, s * (0.06 + k * 0.08), s * (0.25 + k * 0.35), 0, 0, TAU);
+            ctx.stroke();
+          }, 0.35, delay);
+        }
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = (1 - k) * 0.6;
+          ctx.drawImage(this.sprite('#3a1d10', 'soft'), a.x - s * 0.6, a.y - s * 0.6, s * 1.2, s * 1.2);
+        }, 0.5, DUR * 0.24);
         setTimeout(() => {
-          this.impact(false);
-          this.starburst(b.x, b.y, { r: 1.2, color: '#ff8a3d', points: 11, dur: 0.32 });
-          this.shock(b.x, b.y, { r1: 2, color: '#ffb36a', width: 0.05 });
-          this.sparks(b.x, b.y, ['#ff5a36', '#ffd23d', '#ffffff'], 24, 1.3);
+          this.impact(true);
+          this.speedLines(b.x, b.y, { dur: 0.35, n: 36, inner: 0.9 });
+          this.starburst(b.x, b.y, { r: 1.5, color: '#ff7a2f', points: 12, dur: 0.36 });
+          this.starburst(b.x, b.y, { r: 0.9, color: '#ffd23d', points: 9, dur: 0.3, delay: 0.04 });
+          this.shock(b.x, b.y, { r1: 2.4, color: '#ffb36a', width: 0.05 });
+          this.sparks(b.x, b.y, ['#ff5a36', '#ffd23d', '#ffffff'], 26, 1.3);
+          for (let i = 0; i < 8; i++) {
+            const da = rand(0, TAU);
+            this.particle({ x: b.x, y: b.y, vx: Math.cos(da) * s * 1.6, vy: Math.sin(da) * s * 1.6, drag: 3, life: 0.8, size: s * 0.28, size1: s * 0.55, alpha: 0.45, color: '#c9b8a6', shape: 'smoke', add: false });
+          }
           this.shake();
-        }, 280);
+        }, HIT * DUR * 1000);
         break;
       }
 
