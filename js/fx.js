@@ -769,41 +769,49 @@ export class FxEngine {
     return c;
   }
 
-  // Sandevistan afterimages: a trail of solid neon copies of the piece, one colour per move
-  afterimages(from, to, cls, index = 0) {
+  // one Sandevistan step: a neon streak in this move's colour (the afterimage itself
+  // stays on the square it left, drawn by the persistent layer)
+  sandyStep(from, to, index = 0) {
     const A = this.pos(from);
     const B = this.pos(to);
     const s = this.s;
     const color = SANDY_COLORS[index % SANDY_COLORS.length];
-    const dist = Math.hypot(B.x - A.x, B.y - A.y) / s;
-    const n = Math.max(3, Math.min(7, Math.round(dist * 2.2)));
-    this.pieceImg(cls);
-    for (let i = 0; i < n; i++) {
-      const f = i / n;
-      const x = A.x + (B.x - A.x) * f;
-      const y = A.y + (B.y - A.y) * f;
-      // older copies (near the start) fade first
-      this.add((ctx, t, k) => {
-        const img = this.silhouette(cls, color);
-        if (!img) return;
-        const a = (1 - k) * (0.35 + 0.55 * f);
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = a * 0.3;
-        ctx.drawImage(this.sprite(color), x - s * 0.55, y - s * 0.55, s * 1.1, s * 1.1);
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = a;
-        ctx.drawImage(img, x - s / 2, y - s / 2, s, s);
-      }, 0.7 + f * 0.6);
-    }
     this.add((ctx, t, k) => {
       ctx.globalAlpha = 1 - k;
       this.glowStroke(ctx, () => {
         ctx.beginPath();
         ctx.moveTo(A.x, A.y);
         ctx.lineTo(B.x, B.y);
-      }, color, Math.max(1, s * 0.03));
-    }, 0.5);
+      }, color, Math.max(1, s * 0.05 * (1 - k * 0.6)));
+    }, 0.4);
+    this.shock(A.x, A.y, { r1: 0.7, color, width: 0.03, dur: 0.35 });
     this.sparks(B.x, B.y, [color, '#ffffff'], 10, 0.7);
+  }
+
+  // one afterimage: a neon copy of the piece in its palette colour
+  drawAfterimage(ctx, e, alpha, t, drift = 0) {
+    const s = this.s;
+    const color = SANDY_COLORS[e.idx % SANDY_COLORS.length];
+    const img = this.silhouette(e.cls, color);
+    const { x, y } = this.pos(e.sq);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha * 0.35;
+    ctx.drawImage(this.sprite(color), x - s * 0.6, y - s * 0.6 - drift, s * 1.2, s * 1.2);
+    if (img) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = alpha * (0.72 + 0.08 * Math.sin(t * 14 + e.idx));
+      ctx.drawImage(img, x - s / 2, y - s / 2 - drift, s, s);
+    }
+    ctx.restore();
+  }
+
+  // time resumes: every afterimage of the trail fades out, newest last
+  fadeTrail(trail) {
+    const n = trail.length;
+    trail.forEach((e, i) => {
+      this.add((ctx, t, k) => this.drawAfterimage(ctx, e, 1 - k, this.time, k * this.s * 0.15), 0.6 + 0.5 * ((i + 1) / n));
+    });
   }
 
   // ---------------------------------------------------------------- detailed drawings
@@ -1084,6 +1092,10 @@ export class FxEngine {
         }, '#8a5cff', Math.max(1, s * 0.03), '#d9ccff');
       }
       ctx.restore();
+    }
+    for (const e of st.sandyTrail || []) {
+      any = true;
+      this.drawAfterimage(ctx, e, 1, t);
     }
     if (st.sandy) {
       any = true;
@@ -1796,18 +1808,14 @@ export class FxEngine {
         const a = P(d.from);
         const b = P(d.to);
         // charge between the hands
-        this.orb(a.x, a.y, { r: 0.34, color: '#3fa8ff', dur: 1.1, grow: 0.5, crackle: '#cfeaff' });
+        this.orb(a.x, a.y, { r: 0.42, color: '#3fa8ff', dur: 1.1, grow: 0.5, crackle: '#cfeaff' });
         for (let i = 0; i < 40; i++) {
           const an = rand(0, TAU);
           this.particle({ x: a.x + Math.cos(an) * s * 1.6, y: a.y + Math.sin(an) * s * 1.6, target: a, pull: 4.5, life: 0.55, size: rand(0.04, 0.07) * s, color: pick(['#9fd6ff', '#ffffff']), delay: rand(0, 0.3) });
         }
-        // a curving beam (bent like the anime's guided Kamehameha)
-        const len = Math.hypot(b.x - a.x, b.y - a.y);
-        const side = Math.random() < 0.5 ? -1 : 1;
-        const nx = -(b.y - a.y) / (len || 1);
-        const ny = (b.x - a.x) / (len || 1);
-        const c = { x: (a.x + b.x) / 2 + nx * len * 0.38 * side, y: (a.y + b.y) / 2 + ny * len * 0.38 * side };
-        const at = u => ({ x: (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * c.x + u * u * b.x, y: (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * c.y + u * u * b.y });
+        // a straight, fat, round-ended beam
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        const at = u => ({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u });
         const N = 48;
         const pts = Array.from({ length: N + 1 }, (_, i) => at(i / N));
         this.add((ctx, t, k) => {
@@ -1822,11 +1830,22 @@ export class FxEngine {
           ctx.globalCompositeOperation = 'lighter';
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
-          for (const [w, col, al] of [[1.15, '#1f5bff', 0.22], [0.8, '#2f7dff', 0.5], [0.55, '#6fbcff', 0.85], [0.3, '#d8f0ff', 1], [0.14, '#ffffff', 1]]) {
+          for (const [w, col, al] of [[1.45, '#1f5bff', 0.22], [1.0, '#2f7dff', 0.5], [0.7, '#6fbcff', 0.85], [0.4, '#d8f0ff', 1], [0.2, '#ffffff', 1]]) {
             ctx.globalAlpha = al * fade;
             ctx.strokeStyle = col;
             ctx.lineWidth = s * w * pulse * (k < 0.62 ? 1 : 0.4 + fade * 0.6);
             path();
+            ctx.stroke();
+          }
+          // energy rings rolling down the tube make it read as round
+          ctx.lineWidth = Math.max(1, s * 0.03);
+          ctx.strokeStyle = '#e6f6ff';
+          for (let j = 0; j < 4; j++) {
+            const u = ((t * 1.8 + j / 4) % 1) * g;
+            const q = at(u);
+            ctx.globalAlpha = 0.65 * fade * Math.sin(Math.PI * (u / Math.max(g, 0.01)));
+            ctx.beginPath();
+            ctx.ellipse(q.x, q.y, s * 0.13, s * 0.62 * pulse, ang, 0, TAU);
             ctx.stroke();
           }
           // spiralling energy ribbons around the beam
@@ -1839,7 +1858,7 @@ export class FxEngine {
               const p0 = pts[Math.max(0, i - 1)];
               const p1 = pts[Math.min(N, i + 1)];
               const tl = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
-              const off = Math.sin(i * 0.55 - t * 26 + ph) * s * 0.42;
+              const off = Math.sin(i * 0.55 - t * 26 + ph) * s * 0.36;
               const px = pts[i].x - ((p1.y - p0.y) / tl) * off;
               const py = pts[i].y + ((p1.x - p0.x) / tl) * off;
               i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
@@ -1848,7 +1867,7 @@ export class FxEngine {
           }
           // the round head of the wave
           const hd = pts[n];
-          const R = s * 0.62 * pulse * fade;
+          const R = s * 0.8 * pulse * fade;
           ctx.globalAlpha = fade;
           ctx.drawImage(this.sprite('#4fa8ff'), hd.x - R * 2.2, hd.y - R * 2.2, R * 4.4, R * 4.4);
           const hg = ctx.createRadialGradient(hd.x, hd.y, 0, hd.x, hd.y, R);

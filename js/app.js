@@ -1553,6 +1553,7 @@ const getFx = () =>
       sandy: G.timeStop > 0 ? G.sandy : null,
       sandyCls: G.timeStop > 0 && G.sandy ? pieceCls(c, G.sandy) : null,
       sandyIdx: G.sandyN || 0,
+      sandyTrail: G.timeStop > 0 && G.sandy ? G.sandyTrail || [] : [],
       preview,
     };
   }));
@@ -1579,7 +1580,7 @@ function illStart() {
     color, c: color[0], level: S.illSetup.level, energy: 3, used: {}, cd: {}, over: null, result: null,
     thinking: false, target: null, timeStop: 0, last: null, startPly: S.ply, vision: null,
     frozen: [], shields: [], globalShield: 0, aura: 0, command: null, blind: 0,
-    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], sandy: null, sandyN: 0,
+    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], sandy: null, sandyN: 0, sandyTrail: [],
   };
   S.orientation = color;
   progress.set('illLevel', S.illSetup.level);
@@ -1610,6 +1611,15 @@ function castleRookMove(m) {
   return m.flags.includes('k') ? [['h' + r, 'f' + r]] : [['a' + r, 'd' + r]];
 }
 
+// time resumes after a time stop or Sandevistan; the afterimage trail fades out
+function illEndTimeStop(G) {
+  G.timeStop = 0;
+  G.sandy = null;
+  if (G.sandyTrail && G.sandyTrail.length) getFx().fadeTrail(G.sandyTrail);
+  G.sandyTrail = [];
+  $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
+}
+
 function illMove(m) {
   const G = S.ill;
   if (G.timeStop > 0 && (m.captured === 'r' || m.captured === 'q')) {
@@ -1629,9 +1639,11 @@ function illMove(m) {
   playMoveSound(m);
   illRemap([[m.from, m.to], ...castleRookMove(m)], capturedSquare(m));
   if (sandyMove) {
-    // each overclocked move leaves afterimages in its own colour
-    getFx().afterimages(m.from, m.to, `${m.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[m.piece]}`, G.sandyN || 0);
-    G.sandyN = (G.sandyN || 0) + 1;
+    // the square it just left keeps one afterimage, in the next colour of the palette
+    const idx = G.sandyN || 0;
+    G.sandyTrail = (G.sandyTrail || []).concat({ sq: m.from, cls: `${m.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[m.piece]}`, idx });
+    getFx().sandyStep(m.from, m.to, idx);
+    G.sandyN = idx + 1;
   } else {
     G.energy = Math.min(ILL_MAX_ENERGY, G.energy + 1 + (m.captured ? CAPTURE_ENERGY[m.captured] : 0));
   }
@@ -1648,9 +1660,7 @@ function illMove(m) {
       render();
       return;
     }
-    G.timeStop = 0;
-    G.sandy = null;
-    $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
+    illEndTimeStop(G);
     if (m.san.includes('+')) toast('Time resumes: giving check ends it.');
   }
   if (!illCheckOver()) illEngineTurn();
@@ -1797,9 +1807,7 @@ function illCheckOver() {
   }
   G.thinking = false;
   G.target = null;
-  G.timeStop = 0;
-  G.sandy = null;
-  $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
+  illEndTimeStop(G);
   sound.done();
   banner(`<strong>${esc(G.over)}</strong>`);
   setTimeout(() => banner(null), 2600);
@@ -1935,7 +1943,7 @@ function renderAimBar() {
   const amount = p.scalable
     ? `<div class="aim-amt" title="Energy to pour in">
         <button data-aim="less" aria-label="Less energy" ${spend <= p.cost ? 'disabled' : ''}>−</button>
-        <span><b>${spend}⚡</b><i>${spend - 1} moves</i></span>
+        <span><b>${spend}⚡</b><i>${spend - 2} move${spend - 2 === 1 ? '' : 's'}</i></span>
         <button data-aim="more" aria-label="More energy" ${spend >= G.energy ? 'disabled' : ''}>+</button>
       </div>`
     : '';
@@ -1995,6 +2003,7 @@ function illResolve(key, picks, opts = {}) {
     G.timeStop = r.extraMoves;
     G.sandy = r.sandy || null;
     G.sandyN = 0;
+    G.sandyTrail = [];
     $('boardWrap').classList.add(r.sandy ? 'fx-sandy' : 'fx-timestop');
   }
   if (r.undo === 'round') {
@@ -2045,9 +2054,7 @@ function illResolve(key, picks, opts = {}) {
         S.ply = S.moves.length;
         return render();
       }
-      G.timeStop = 0;
-      G.sandy = null;
-      $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
+      illEndTimeStop(G);
     }
     illEngineTurn();
   }
@@ -2633,9 +2640,7 @@ function bindEvents() {
         G.result = 'loss';
         G.thinking = false;
         G.target = null;
-        G.timeStop = 0;
-        G.sandy = null;
-        $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
+        illEndTimeStop(G);
         return render();
       }
       case 'ill-new':

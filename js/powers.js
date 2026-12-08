@@ -100,7 +100,7 @@ export const POWERS = [
   { key: 'domain', tier: 2, name: 'Infinite Void', series: 'jjk', cost: 10, uses: 1, steps: ['square'],
     desc: 'Domain Expansion: every enemy piece in the 3×3 area is frozen.', rules: ['3×3 area', '2 turns', 'Once per game'] },
   { key: 'sandevistan', tier: 2, name: 'Sandevistan', series: 'edge', cost: 3, scalable: true, cd: 6, free: true, steps: ['own'],
-    desc: 'Overclock one piece: the world slows to a crawl and it moves again and again, leaving a trail of neon afterimages. 3⚡ buys 2 moves; every extra ⚡ you put in buys one more.', rules: ['From 3⚡: +1 move per extra ⚡', 'Knight, bishop or rook', 'That piece only', 'No energy while overclocked', 'Can’t capture rooks or queens', 'Check ends it'] },
+    desc: 'Overclock one piece: the world slows to a crawl and it moves again and again, leaving a trail of neon afterimages. 3⚡ starts it with 1 move; every extra ⚡ you put in adds one more.', rules: ['3⚡ = 1 move, +1 move per extra ⚡', 'King, knight, bishop or rook', 'That piece only', 'No energy while overclocked', 'Can’t capture rooks or queens', 'Check ends it'] },
   { key: 'rasengan', tier: 2, name: 'Rasengan', series: 'naruto', cost: 8, cd: 4, steps: ['enemy'],
     desc: 'A spinning sphere grinds an enemy piece next to yours into dust, and the blast pushes the enemy pieces around it one square away.', rules: ['Touch range', 'Not the queen', 'Pushes neighbours'] },
   { key: 'thunderclap', tier: 2, name: 'Thunderclap and Flash', series: 'ds', cost: 8, cd: 5, steps: ['own', 'dest'],
@@ -457,7 +457,7 @@ function rawTargets(key, fen, color, picks = []) {
       return ALL.filter(s => area(s, 1).some(a => isEnemy(chess, a, color)));
     case 'sandevistan': {
       const movers = new Set(chess.moves({ verbose: true }).map(m => m.from));
-      return ownType(['n', 'b', 'r']).filter(s => movers.has(s));
+      return ownType(['k', 'n', 'b', 'r']).filter(s => movers.has(s));
     }
     case 'rasengan':
       return enemy(NOT_QUEEN).filter(s => touching(chess, s, color));
@@ -841,9 +841,9 @@ export function applyPower(key, fen, color, picks = [], opts = {}) {
       break;
     }
     case 'sandevistan': {
-      // 3⚡ = 2 moves, and every extra ⚡ spent is one more move
-      const moves = Math.max(3, opts.spend || 3) - 1;
-      return free({ to: picks[0], area: [picks[0]], extraMoves: moves, sandy: picks[0], text: `the ${pName(picks[0])} on ${picks[0]} is overclocked: ${moves} moves in a row` });
+      // 3⚡ starts it with 1 move, and every extra ⚡ spent is one more move
+      const moves = Math.max(3, opts.spend || 3) - 2;
+      return free({ to: picks[0], area: [picks[0]], extraMoves: moves, sandy: picks[0], text: `the ${pName(picks[0])} on ${picks[0]} is overclocked: ${moves === 1 ? '1 move' : `${moves} moves in a row`}` });
     }
     case 'rasengan': {
       r.to = picks[0];
