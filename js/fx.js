@@ -1691,6 +1691,50 @@ export class FxEngine {
 
   // round Sharingan (no eye shape): red iris, ring, three spinning tomoe.
   // mangekyo: true draws the three-bladed Mangekyō pattern instead.
+  // pitch-black Amaterasu fire: flickering flame tongues with a thin purple-red rim
+  blackFlames(ctx, x, y, w, h, t, alpha = 1, seed = 0) {
+    // five wide tongues of uneven height that lick upward in S-curves
+    const n = 5;
+    const rnd = i => {
+      const v = Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const order = [0, 4, 1, 3, 2];
+    for (const i of order) {
+      const f = (i + 0.5) / n - 0.5;
+      const ph = seed * 7.3 + i * 2.17;
+      const base = 0.5 + 0.5 * rnd(i) * (1 - Math.abs(f));
+      const hh = h * (0.45 + base) * (0.82 + 0.13 * Math.sin(t * 8 + ph) + 0.07 * Math.sin(t * 19 + ph * 3));
+      const bw = (w / n) * 2.3;
+      const bx = x + f * w * 0.95;
+      const sw = Math.sin(t * 5 + ph) * bw * 0.55;
+      const tipX = bx + sw, tipY = y - hh;
+      const path = () => {
+        ctx.beginPath();
+        ctx.moveTo(bx - bw / 2, y);
+        ctx.bezierCurveTo(bx - bw * 0.62, y - hh * 0.45, bx - sw * 0.6 - bw * 0.05, y - hh * 0.62, tipX - bw * 0.04, tipY);
+        ctx.bezierCurveTo(bx - sw * 0.4 + bw * 0.25, y - hh * 0.55, bx + bw * 0.62, y - hh * 0.4, bx + bw / 2, y);
+        ctx.closePath();
+      };
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * 0.7;
+      path();
+      ctx.lineWidth = Math.max(1.5, this.s * 0.06);
+      ctx.strokeStyle = 'rgba(140,10,80,0.5)';
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1, this.s * 0.016);
+      ctx.strokeStyle = i % 2 ? '#c03cff' : '#ff2a5a';
+      ctx.stroke();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = alpha;
+      path();
+      ctx.fillStyle = '#050008';
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+
   sharingan(x, y, { dur = 1.5, r = 0.7, mangekyo = false } = {}) {
     const s = this.s;
     const striae = Array.from({ length: 28 }, () => ({ a: rand(0, TAU), l: rand(0.55, 0.9) }));
@@ -1724,21 +1768,32 @@ export class FxEngine {
       }
       ctx.fillStyle = '#0c0002';
       if (mangekyo) {
+        // Itachi's Mangekyo: three curved crescent blades that meet at the pupil and
+        // sweep out to the edge of the iris
         ctx.save();
         ctx.rotate(spin);
-        ctx.beginPath();
-        ctx.arc(0, 0, R * 0.24, 0, TAU);
-        ctx.fill();
+        const rr = R * 0.49;
+        const dl = 0.72;
         for (let i = 0; i < 3; i++) {
-          ctx.rotate(TAU / 3);
+          const th = (i / 3) * TAU;
+          const ax = Math.cos(th) * rr, ay = Math.sin(th) * rr;
+          const bx = Math.cos(th + dl) * rr, by = Math.sin(th + dl) * rr;
           ctx.beginPath();
-          ctx.moveTo(-R * 0.12, -R * 0.18);
-          ctx.quadraticCurveTo(R * 0.45, -R * 0.42, R * 0.96, -R * 0.08);
-          ctx.quadraticCurveTo(R * 0.62, R * 0.02, R * 0.52, R * 0.32);
-          ctx.quadraticCurveTo(R * 0.38, R * 0.05, R * 0.1, R * 0.12);
+          ctx.moveTo(0, 0);
+          ctx.arc(ax, ay, rr, th + Math.PI, th + dl, false);
+          ctx.arc(bx, by, rr, th, th + dl + Math.PI, true);
           ctx.closePath();
           ctx.fill();
         }
+        ctx.beginPath();
+        ctx.arc(0, 0, R * 0.26, 0, TAU);
+        ctx.fill();
+        // the red hole in the middle
+        ctx.fillStyle = '#d0001c';
+        ctx.beginPath();
+        ctx.arc(0, 0, R * 0.11, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = '#0c0002';
         ctx.restore();
       } else {
         ctx.strokeStyle = 'rgba(25,0,4,0.85)';
@@ -1816,8 +1871,8 @@ export class FxEngine {
     for (const sq of st.burning || []) {
       any = true;
       const { x, y } = this.pos(sq);
-      if (Math.random() < dt * 45) this.particle({ x: x + rand(-0.3, 0.3) * s, y: y + s * rand(0.15, 0.38), vy: -s * rand(1.2, 2.2), vx: rand(-0.2, 0.2) * s, life: rand(0.45, 0.8), size: rand(0.1, 0.17) * s, size1: 0.03 * s, color: 'rgba(6,0,10,0.95)', shape: 'flame', add: false });
-      if (Math.random() < dt * 12) this.particle({ x: x + rand(-0.3, 0.3) * s, y: y + s * 0.25, vy: -s * rand(1, 1.8), life: rand(0.3, 0.6), size: rand(0.03, 0.05) * s, color: '#9a2cff' });
+      const held = this.burnHold && this.burnHold.sq === sq && performance.now() < this.burnHold.until;
+      if (!held) this.blackFlames(ctx, x, y + s * 0.47, s * 0.9, s * 0.5, t, 0.88, x * 0.013 + y * 0.007);
     }
     for (const b of st.bombs || []) {
       any = true;
@@ -3002,21 +3057,65 @@ export class FxEngine {
       }
 
       case 'amaterasu': {
+        // the world turns red and black, Itachi's Mangekyo opens wide over the board
+        // and weeps blood, a crimson glare locks onto the target and it bursts into
+        // pitch-black flames
         const p = P(d.to);
-        this.sharingan(kingP.x, kingP.y, { dur: 0.95, r: 0.42, mangekyo: true });
+        const C = { x: W / 2, y: W / 2 };
+        this.burnHold = { sq: d.to, until: performance.now() + 2500 };
         this.add((ctx, t, k) => {
-          ctx.globalAlpha = env(k, 0.05, 0.6) * 0.5;
-          ctx.drawImage(this.sprite('rgba(10,0,20,1)', 'soft'), p.x - s, p.y - s, s * 2, s * 2);
-        }, 1.2, 0.35);
-        for (let i = 0; i < 70; i++) this.particle({ x: p.x + rand(-0.4, 0.4) * s, y: p.y + rand(0, 0.4) * s, vy: -s * rand(1.5, 3.2), vx: rand(-0.4, 0.4) * s, life: rand(0.45, 0.9), size: rand(0.1, 0.2) * s, size1: 0.03 * s, color: 'rgba(5,0,10,0.95)', shape: 'flame', add: false, delay: 0.4 + rand(0, 0.35) });
-        this.embers(p.x, p.y, ['#9a2cff', '#ff2a6a'], 14, { delay: 0.4, rise: 1 });
+          ctx.globalAlpha = env(k, 0.1, 0.55) * 0.75;
+          ctx.fillStyle = '#1a0004';
+          ctx.fillRect(0, 0, W, W);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = env(k, 0.1, 0.55) * 0.25;
+          ctx.fillStyle = '#ff0020';
+          ctx.fillRect(0, 0, W, W);
+        }, 1.5);
+        this.vignette('rgba(30,0,0,1)', { dur: 1.6, alpha: 0.85 });
+        this.sharingan(C.x, C.y, { dur: 1.05, r: 1.9, mangekyo: true });
+        // a tear of blood runs from the eye
+        this.add((ctx, t, k) => {
+          const len = ease.out(clamp01(k / 0.6)) * s * 1.6;
+          ctx.globalAlpha = 1 - clamp01((k - 0.75) / 0.25);
+          ctx.fillStyle = '#7a0010';
+          const x0 = C.x + s * 0.55, y0 = C.y + s * 1.75;
+          ctx.beginPath();
+          ctx.moveTo(x0 - s * 0.06, y0);
+          ctx.quadraticCurveTo(x0 - s * 0.08, y0 + len * 0.8, x0, y0 + len);
+          ctx.quadraticCurveTo(x0 + s * 0.08, y0 + len * 0.8, x0 + s * 0.06, y0);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(x0, y0 + len, s * 0.09, 0, TAU);
+          ctx.fill();
+        }, 0.9, 0.25);
+        // crimson glare from the eye to the target
+        this.add((ctx, t, k) => {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 1 - k;
+          this.glowStroke(ctx, () => {
+            ctx.beginPath();
+            ctx.moveTo(C.x, C.y);
+            ctx.lineTo(p.x, p.y);
+          }, '#ff1a3a', Math.max(2, s * 0.08 * (1 - k)));
+        }, 0.3, 0.75);
+        this.flash('#ff0020', { dur: 0.2, alpha: 0.35, delay: 0.78 });
+        // the flames: erupt, then settle into a steady burn
+        this.add((ctx, t, k) => {
+          const grow = ease.back(clamp01(k / 0.15));
+          const h = s * (1.35 - 0.85 * clamp01((k - 0.15) / 0.5)) * grow;
+          this.blackFlames(ctx, p.x, p.y + s * 0.47, s * 0.9, h, t, 0.88 + 0.12 * (1 - k), 1);
+        }, 1.8, 0.8);
         break;
       }
 
       case 'burn-out': {
+        // the flames roar up one last time and swallow the piece, leaving ash
         const p = P(d.to);
-        for (let i = 0; i < 44; i++) this.particle({ x: p.x + rand(-0.4, 0.4) * s, y: p.y + rand(-0.1, 0.4) * s, vy: -s * rand(1.5, 3), life: rand(0.5, 0.9), size: rand(0.12, 0.22) * s, size1: 0.03 * s, color: 'rgba(5,0,10,0.95)', shape: 'flame', add: false });
-        this.embers(p.x, p.y, ['#9a2cff', '#ff2a6a', '#888888'], 18, { rise: 1.2 });
+        this.add((ctx, t, k) => {
+          const h = s * (k < 0.3 ? 0.9 + ease.out(k / 0.3) * 0.9 : 1.8 * (1 - ease.in((k - 0.3) / 0.7)));
+          this.blackFlames(ctx, p.x, p.y + s * 0.45, s * 1.05, Math.max(0, h), t, 1, 2);
+        }, 1.1);
         break;
       }
 
