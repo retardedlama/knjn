@@ -443,7 +443,8 @@ details[open] > summary::before { content: "▾ "; }
 .review td { padding: 4px 6px; border-top: 1px solid var(--zebra); }
 .review .cw, .review .cb { width: 44px; text-align: center; font-weight: 700; color: var(--font-strong); font-variant-numeric: tabular-nums; }
 .review .cl { display: flex; align-items: center; gap: 7px; font-weight: 600; }
-.update-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 210; background: var(--primary); color: #fff; border: 0; border-radius: 22px; padding: 10px 18px; font-weight: 700; box-shadow: var(--shadow); max-width: calc(100vw - 32px); }
+.update-bar { position: fixed; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); z-index: 2000; background: var(--primary); color: #fff; border: 0; border-radius: 22px; padding: 40px 24px; font-size: clamp(24px, 6vw, 40px); font-weight: 800; line-height: 1.2; box-shadow: 0 0 0 100vmax rgba(0,0,0,.6), var(--shadow); animation: update-pulse 1.2s ease-in-out infinite; }
+@keyframes update-pulse { 50% { transform: translateY(-50%) scale(1.04); } }
 
 /* ---------- illegal mode ---------- */
 .moves .mv.pw .san { color: #ff6fb3; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
