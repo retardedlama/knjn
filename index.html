@@ -20,12 +20,7 @@
 </head>
 <body class="board-brown">
 <div id="lock" style="position:fixed;inset:0;z-index:2147483647;background:#161512;display:grid;place-items:center;font:16px system-ui,-apple-system,sans-serif;color:#e8e6e3">
-  <form id="lockForm" style="display:flex;flex-direction:column;gap:12px;width:min(300px,85vw);text-align:center">
-    <div style="font-size:20px;font-weight:600">Opening Trainer</div>
-    <input id="lockPw" type="password" placeholder="Password" autocomplete="current-password" style="padding:12px;border-radius:8px;border:1px solid #444;background:#262421;color:#e8e6e3;font-size:16px">
-    <button style="padding:12px;border-radius:8px;border:0;background:#629924;color:#fff;font-size:16px;font-weight:600">Unlock</button>
-    <div id="lockErr" style="color:#e06666;min-height:1.2em"></div>
-  </form>
+  <form id="lockForm"><input id="lockPw" type="password" autocomplete="current-password" aria-label="Password" style="width:120px;height:120px;box-sizing:border-box;border:2px solid #444;border-radius:0;background:#262421;color:transparent;caret-color:transparent;font-size:16px;text-align:center;outline:none"></form>
 </div>
 <script>
   // Simple password screen. Only a hash of the password is stored here, and
@@ -43,7 +38,7 @@
           try { localStorage.setItem('ot-unlock', HASH); } catch (e) {}
           lock.remove();
         } else {
-          document.getElementById('lockErr').textContent = 'Wrong password';
+          var i = document.getElementById('lockPw'); i.value = ''; i.style.borderColor = '#a33'; setTimeout(function () { i.style.borderColor = '#444'; }, 400);
         }
       });
     });
