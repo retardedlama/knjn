@@ -194,6 +194,9 @@ const cg = Chessground($('board'), {
   },
   events: { select: sq => onSquareSelect(sq) },
 });
+// chessground caches where the board sits on the page; when something above it changes
+// height (no scroll or resize), taps would land on the wrong square, so measure on every press
+for (const ev of ['mousedown', 'touchstart']) $('board').addEventListener(ev, () => cg.state.dom.bounds.clear(), { capture: true, passive: true });
 
 function canMove(chess) {
   if (chess.isGameOver()) return false;
@@ -213,7 +216,7 @@ function canMove(chess) {
     case 'illegal': {
       const G = S.ill;
       if (!G) return true;
-      return !G.over && !G.thinking && !G.target && S.ply === S.moves.length && turn === G.color;
+      return !G.over && !G.thinking && !G.target && !G.sandyRun && S.ply === S.moves.length && turn === G.color;
     }
     default:
       return true;
@@ -221,10 +224,14 @@ function canMove(chess) {
 }
 
 function syncBoard() {
-  const fen = fenAt(S.ply);
+  const G = S.mode === 'illegal' ? S.ill : null;
+  // Sandevistan planning: the board shows the pawn where the planned path ends
+  const planning = sandyPlanning(G);
+  const plan = planning ? G.sandyPlan : [];
+  const fen = planning ? sandyPlanFen(G) : fenAt(S.ply);
   const chess = new Chess(fen);
   const turn = chess.turn() === 'w' ? 'white' : 'black';
-  const last = S.moves[S.ply - 1];
+  const last = plan.length ? plan[plan.length - 1] : S.moves[S.ply - 1];
   const movable = canMove(chess);
   const dests = new Map();
   if (movable)
@@ -232,13 +239,13 @@ function syncBoard() {
       if (!dests.has(m.from)) dests.set(m.from, []);
       dests.get(m.from).push(m.to);
     }
-  const G = S.mode === 'illegal' ? S.ill : null;
   if (G) {
     for (const e of G.exhausted) dests.delete(e.sq);
-    // Sandevistan: only the overclocked piece moves, one square at a time like a king
-    if (G.sandy && G.timeStop > 0 && movable) {
+    // Sandevistan: only the overclocked pawn, one square at a time like a king, from the
+    // end of the planned path
+    if (G.sandy && G.timeStop > 0) {
       dests.clear();
-      dests.set(G.sandy, sandySteps(fen, G.sandy, G.c).map(st => st.to));
+      if (planning && movable && sandyPlanOpen(G)) dests.set(sandyPlanSq(G), sandySteps(fen, sandyPlanSq(G), G.c).map(st => st.to));
     }
   }
   cg.set({
@@ -254,7 +261,7 @@ function syncBoard() {
 
 function onBoardMove(orig, dest) {
   sound.unlock();
-  const fen = fenAt(S.ply);
+  const fen = sandyPlanning(S.mode === 'illegal' ? S.ill : null) ? sandyPlanFen(S.ill) : fenAt(S.ply);
   const chess = new Chess(fen);
   const piece = chess.get(orig);
   if (piece && piece.type === 'p' && (dest[1] === '8' || dest[1] === '1')) {
@@ -268,7 +275,7 @@ function onBoardMove(orig, dest) {
 }
 
 function userMove(from, to, promotion) {
-  if (S.mode === 'illegal' && S.ill && S.ill.sandy && S.ill.timeStop > 0) return illSandyStep(from, to, promotion);
+  if (S.mode === 'illegal' && S.ill && S.ill.sandy && S.ill.timeStop > 0) return illSandyPlan(from, to, promotion);
   let m;
   try {
     m = new Chess(fenAt(S.ply)).move({ from, to, promotion });
@@ -283,20 +290,98 @@ function userMove(from, to, promotion) {
   freeMove(m);
 }
 
-// a Sandevistan step isn't a legal chess move, so build the move record by hand
-function illSandyStep(from, to, promotion) {
+// ---- Sandevistan: the whole dash is planned square by square, then runs in one go on Confirm
+
+function sandyPlanning(G) {
+  return !!(S.mode === 'illegal' && G && G.sandy && G.timeStop > 0 && !G.sandyRun && !G.over && !G.target);
+}
+
+// the position at the end of the planned path (the player is to move again)
+function sandyPlanFen(G) {
+  const plan = G.sandyPlan || [];
+  return plan.length ? swapTurn(plan[plan.length - 1].after) : fenAt(S.ply);
+}
+
+function sandyPlanSq(G) {
+  const plan = G.sandyPlan || [];
+  return plan.length ? plan[plan.length - 1].to : G.sandy;
+}
+
+// room for another step: steps left, no promotion or check yet, and somewhere to go
+function sandyPlanOpen(G) {
+  const plan = G.sandyPlan || [];
+  const last = plan[plan.length - 1];
+  if (plan.length >= G.timeStop || (last && (last.promotion || last.check))) return false;
+  return sandySteps(sandyPlanFen(G), sandyPlanSq(G), G.c).length > 0;
+}
+
+// a tap adds one step to the plan; nothing moves for real until Confirm
+function illSandyPlan(from, to, promotion) {
   const G = S.ill;
-  const fen = fenAt(S.ply);
-  const st = sandySteps(fen, from, G.c, promotion || 'q').find(x => x.to === to);
-  if (from !== G.sandy || !st) {
+  const fen = sandyPlanFen(G);
+  const st = sandyPlanning(G) && sandyPlanOpen(G) && from === sandyPlanSq(G) && sandySteps(fen, from, G.c, promotion || 'q').find(x => x.to === to);
+  if (!st) {
     syncBoard();
     return;
   }
-  // written like a pawn move: the file when it captures, =Q when it promotes
-  const mate = st.check && new Chess(st.after).isCheckmate();
-  const san = `${st.captured ? from[0] + 'x' : ''}${to}${st.promotion ? '=' + st.promotion.toUpperCase() : ''}${mate ? '#' : st.check ? '+' : ''}`;
+  const q = new Chess(fen).get(from);
+  st.cls = `${G.c === 'w' ? 'white' : 'black'} ${PIECE_NAME[q.type]}`;
+  G.sandyPlan = (G.sandyPlan || []).concat(st);
+  getFx().sandyPlanStep(st);
+  if (st.captured) sound.capture();
+  else sound.move();
+  render();
+}
+
+function illSandyUndo() {
+  const G = S.ill;
+  if (!sandyPlanning(G) || !(G.sandyPlan || []).length) return;
+  G.sandyPlan = G.sandyPlan.slice(0, -1);
+  render();
+}
+
+// Confirm: the pawn snaps back to where it started and dashes through every planned step
+function illSandyDash() {
+  const G = S.ill;
+  if (!sandyPlanning(G) || !(G.sandyPlan || []).length) return;
+  const queue = G.sandyPlan.slice();
+  G.sandyPlan = [];
+  G.sandyRun = true;
   stopAuto();
-  illMove({ san, from, to, piece: 'p', color: G.c, captured: st.captured, promotion: st.promotion, flags: (st.captured ? 'c' : 'n') + (st.promotion ? 'p' : ''), before: fen, after: st.after, lan: from + to });
+  cg.set({ animation: { enabled: false } });
+  render();
+  cg.set({ animation: { enabled: true, duration: 140 } });
+  const done = () => {
+    if (S.ill !== G) return;
+    G.sandyRun = false;
+    cg.set({ animation: { enabled: true, duration: 220 } });
+    if (G.sandy && G.timeStop > 0 && !G.over) {
+      // confirmed with steps to spare: the dash ends here and Stockfish replies
+      const lastMove = S.moves[S.moves.length - 1];
+      if (lastMove && lastMove.power === 'frozen') {
+        S.moves.pop();
+        S.ply = S.moves.length;
+      }
+      illEndTimeStop(G);
+      if (!illCheckOver()) illEngineTurn();
+    }
+    render();
+  };
+  const next = () => {
+    if (S.ill !== G || G.over || !G.sandy || G.timeStop <= 0) return done();
+    const want = queue.shift();
+    const fen = fenAt(S.ply);
+    const from = G.sandy;
+    const st = want && sandySteps(fen, from, G.c, want.promotion || 'q').find(x => x.to === want.to);
+    if (!st) return done();
+    // written like a pawn move: the file when it captures, =Q when it promotes
+    const mate = st.check && new Chess(st.after).isCheckmate();
+    const san = `${st.captured ? from[0] + 'x' : ''}${st.to}${st.promotion ? '=' + st.promotion.toUpperCase() : ''}${mate ? '#' : st.check ? '+' : ''}`;
+    illMove({ san, from, to: st.to, piece: 'p', color: G.c, captured: st.captured, promotion: st.promotion, flags: (st.captured ? 'c' : 'n') + (st.promotion ? 'p' : ''), before: fen, after: st.after, lan: from + st.to });
+    if (queue.length && S.ill === G && !G.over && G.sandy && G.timeStop > 0) setTimeout(next, 320);
+    else done();
+  };
+  setTimeout(next, 140);
 }
 
 // Learn / explore / play-setup: follow the existing line if the move matches,
@@ -1571,8 +1656,9 @@ const getFx = () =>
       temps: G.temps.map(f => f.sq),
       banished: G.banished,
       exhausted: G.exhausted.map(e => e.sq),
-      sandy: G.timeStop > 0 ? G.sandy : null,
-      sandyCls: G.timeStop > 0 && G.sandy ? pieceCls(c, G.sandy) : null,
+      sandy: G.timeStop > 0 && G.sandy ? (sandyPlanning(G) ? sandyPlanSq(G) : G.sandy) : null,
+      sandyCls: G.timeStop > 0 && G.sandy ? (sandyPlanning(G) ? pieceCls(new Chess(sandyPlanFen(G)), sandyPlanSq(G)) : pieceCls(c, G.sandy)) : null,
+      sandyPlan: sandyPlanning(G) ? G.sandyPlan || [] : [],
       sandyIdx: G.sandyN || 0,
       sandyTrail: G.timeStop > 0 && G.sandy ? G.sandyTrail || [] : [],
       preview,
@@ -1601,7 +1687,7 @@ function illStart() {
     color, c: color[0], level: S.illSetup.level, energy: 3, used: {}, cd: {}, over: null, result: null,
     thinking: false, target: null, timeStop: 0, last: null, startPly: S.ply, vision: null,
     frozen: [], shields: [], globalShield: 0, aura: 0, command: null, blind: 0,
-    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], sandy: null, sandyN: 0, sandyTrail: [],
+    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], sandy: null, sandyN: 0, sandyTrail: [], sandyPlan: [], sandyRun: false,
   };
   S.orientation = color;
   progress.set('illLevel', S.illSetup.level);
@@ -1636,6 +1722,7 @@ function castleRookMove(m) {
 function illEndTimeStop(G) {
   G.timeStop = 0;
   G.sandy = null;
+  G.sandyPlan = [];
   if (G.sandyTrail && G.sandyTrail.length) getFx().fadeTrail(G.sandyTrail);
   G.sandyTrail = [];
   $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
@@ -1941,6 +2028,8 @@ function renderAimBar() {
   const bar = $('aimBar');
   if (!bar) return;
   const G = S.ill;
+  bar.classList.remove('plan');
+  if (sandyPlanning(G)) return renderSandyBar(bar, G);
   if (S.mode !== 'illegal' || !G || !G.target || G.over) {
     bar.classList.add('hidden');
     return;
@@ -1972,6 +2061,26 @@ function renderAimBar() {
     ${amount}
     <button class="aim-go" data-aim="go" ${ready ? '' : 'disabled'}>Activate ${spend}⚡</button>
     <button class="aim-x" data-aim="cancel" aria-label="Cancel">✕</button>`;
+  bar.classList.remove('hidden');
+}
+
+// Sandevistan planning bar: undo the last planned step, or confirm the dash
+function renderSandyBar(bar, G) {
+  const plan = G.sandyPlan || [];
+  const n = plan.length;
+  const open = sandyPlanOpen(G);
+  const steps = k => `${k} step${k === 1 ? '' : 's'}`;
+  const info = !n
+    ? `Tap squares to plan the pawn’s path: up to ${steps(G.timeStop)}`
+    : open
+      ? `${n} of ${G.timeStop} planned: tap the next square, or Confirm`
+      : `Path set (${steps(n)}): Confirm to dash`;
+  bar.style.setProperty('--sc', SERIES[POWER.sandevistan.series].color);
+  bar.classList.remove('has-amt');
+  bar.classList.add('plan');
+  bar.innerHTML = `<div class="aim-info"><b>Sandevistan</b><span>${esc(info)}</span></div>
+    <button class="aim-undo" data-aim="undo" ${n ? '' : 'disabled'}>Undo</button>
+    <button class="aim-go" data-aim="dash" ${n ? '' : 'disabled'}>Confirm ${n ? steps(n) : ''}</button>`;
   bar.classList.remove('hidden');
 }
 
@@ -2025,6 +2134,8 @@ function illResolve(key, picks, opts = {}) {
     G.sandy = r.sandy || null;
     G.sandyN = 0;
     G.sandyTrail = [];
+    G.sandyPlan = [];
+    G.sandyRun = false;
     $('boardWrap').classList.add(r.sandy ? 'fx-sandy' : 'fx-timestop');
   }
   if (r.undo === 'round') {
@@ -2169,7 +2280,8 @@ function illegalPanel() {
   if (G.over) status = `<div class="status"><span class="ic ${G.result === 'win' ? 'good' : G.result === 'loss' ? 'bad' : 'turn'}">${G.result === 'win' ? '✓' : G.result === 'loss' ? '✗' : '½'}</span>${esc(G.over)}</div>`;
   else if (G.target) status = `<div class="status"><span class="ic turn" style="background:${SERIES[POWER[G.target.key].series].color}">⚡</span>Aiming ${esc(POWER[G.target.key].name)}: check the preview, then Activate</div>`;
   else if (G.thinking) status = `<div class="status"><span class="ic turn ${G.c === 'w' ? 'b' : 'w'}"></span>Stockfish is thinking…</div>`;
-  else if (G.timeStop > 0 && G.sandy) status = `<div class="status"><span class="ic turn" style="background:#22e6b0">≫</span>Sandevistan: step the pawn on ${G.sandy} one square, any direction (${G.timeStop} step${G.timeStop === 1 ? '' : 's'} left)</div>`;
+  else if (G.timeStop > 0 && G.sandy && G.sandyRun) status = `<div class="status"><span class="ic turn" style="background:#22e6b0">≫</span>Sandevistan: dashing…</div>`;
+  else if (G.timeStop > 0 && G.sandy) status = `<div class="status"><span class="ic turn" style="background:#22e6b0">≫</span>Sandevistan: plan the path of the pawn on ${G.sandy}, up to ${G.timeStop} step${G.timeStop === 1 ? '' : 's'} (one square each, any direction), then Confirm</div>`;
   else if (G.timeStop > 0) status = `<div class="status"><span class="ic turn" style="background:#e0a321">⏸</span>Time is stopped: ${G.timeStop} move${G.timeStop === 1 ? '' : 's'} left</div>`;
   else status = `<div class="status"><span class="ic turn ${G.c}"></span>${myTurn ? `Your move${chess.inCheck() ? ' — you are in check!' : ''}` : 'Waiting…'}</div>`;
   const maxT = list => Math.max(...list.map(e => e.turns));
@@ -2449,6 +2561,8 @@ function bindEvents() {
     if (b.dataset.aim === 'go') illConfirm();
     else if (b.dataset.aim === 'less') illAdjustSpend(-1);
     else if (b.dataset.aim === 'more') illAdjustSpend(1);
+    else if (b.dataset.aim === 'undo') illSandyUndo();
+    else if (b.dataset.aim === 'dash') illSandyDash();
     else illCancel();
   });
   $('btnLabels').onclick = toggleLabels;

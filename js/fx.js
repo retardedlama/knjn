@@ -811,6 +811,14 @@ export class FxEngine {
     this.wake();
   }
 
+  // a step added to the planned dash: its holograms flicker in (no burst until the dash runs)
+  sandyPlanStep(step) {
+    step.t0 = this.time;
+    const B = this.pos(step.to);
+    this.sparks(B.x, B.y, [sandyColor(0)], 5, 0.4);
+    this.wake();
+  }
+
   // the Sandevistan's cyber burst: a dark green flash, RGB glitch slices tearing across the
   // board, scanlines, rings and sparks in the trail colours
   sandyBurst(sq) {
@@ -848,6 +856,15 @@ export class FxEngine {
     return Array.from({ length: n }, (_, i) => ({ x: A.x + (B.x - A.x) * (i / n), y: A.y + (B.y - A.y) * (i / n), f: i / n, back: (n - 1 - i) / n }));
   }
 
+  // every hologram shakes like the overclocked piece's own jitter copy, each one out of
+  // step with the others
+  shakeAt(fr, t) {
+    const s = this.s;
+    const ph = ((fr.x + fr.y * 1.3) / s) * 2.1;
+    const j = s * 0.06;
+    return { x: fr.x + Math.sin(t * 23 + ph) * j, y: fr.y + Math.cos(t * 17 + ph * 1.3) * j * 0.5 };
+  }
+
   drawFrame(ctx, step, x, y, alpha, color) {
     const s = this.s;
     const img = this.silhouette(step.cls, color);
@@ -861,14 +878,23 @@ export class FxEngine {
   // while the Sandevistan lasts every frame stays solid; a new step's frames appear one
   // after another as the piece dashes through. `age` is the step's age in steps (it may be
   // fractional while the colours slide along after a new step)
-  drawStepFrames(ctx, step, t, age) {
+  drawStepFrames(ctx, step, t, age, alpha = 1) {
     const grown = step.t0 == null ? 1 : (t - step.t0) / 0.22;
     ctx.save();
     for (const fr of this.stepFrames(step)) {
       if (fr.f > grown) break;
-      this.drawFrame(ctx, step, fr.x, fr.y, 1, sandyColor(age + fr.back));
+      const p = this.shakeAt(fr, t);
+      this.drawFrame(ctx, step, p.x, p.y, alpha, sandyColor(age + fr.back));
     }
     ctx.restore();
+  }
+
+  // a run of steps (the trail left so far, or the planned path) as one gradient; when a new
+  // step lands, every older echo ages by one step and its colour slides along the palette
+  drawSandyRun(ctx, list, t, alpha) {
+    const newest = list[list.length - 1];
+    const slide = newest && newest.t0 != null ? 1 - ease.out(clamp01((t - newest.t0) / 0.5)) : 0;
+    list.forEach((step, i) => this.drawStepFrames(ctx, step, t, Math.max(0, list.length - 1 - i - slide), alpha));
   }
 
   // time resumes: the trail disappears frame by frame through each step, oldest first,
@@ -885,7 +911,9 @@ export class FxEngine {
       const cut = k * (total + 2);
       for (let j = 0; j < total; j++) {
         const a = clamp01(j - cut + 1);
-        if (a > 0) this.drawFrame(ctx, frames[j].step, frames[j].x, frames[j].y, a, frames[j].color);
+        if (a <= 0) continue;
+        const p = this.shakeAt(frames[j], this.time);
+        this.drawFrame(ctx, frames[j].step, p.x, p.y, a, frames[j].color);
       }
     }, dur);
   }
@@ -1170,14 +1198,11 @@ export class FxEngine {
       ctx.restore();
     }
     const trail = st.sandyTrail || [];
-    // when a new step lands, every older echo ages by one step: slide the colours along the
-    // palette over a moment instead of snapping them
-    const newest = trail[trail.length - 1];
-    const slide = newest && newest.t0 != null ? 1 - ease.out(clamp01((t - newest.t0) / 0.5)) : 0;
-    trail.forEach((step, i) => {
-      any = true;
-      this.drawStepFrames(ctx, step, t, Math.max(0, trail.length - 1 - i - slide));
-    });
+    const plan = st.sandyPlan || [];
+    if (trail.length || plan.length) any = true;
+    this.drawSandyRun(ctx, trail, t, 1);
+    // the planned path: see-through, flickering holograms until the dash is confirmed
+    if (plan.length) this.drawSandyRun(ctx, plan, t, 0.5 + 0.12 * Math.sin(t * 14));
     if (st.sandy) {
       any = true;
       const { x, y } = this.pos(st.sandy);

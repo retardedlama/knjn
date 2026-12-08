@@ -580,3 +580,11 @@ body.light .p-rules i { background: rgba(0, 0, 0, 0.04); }
   .panel { overflow: visible; }
   .opening-bar .name { font-size: 14px; }
 }
+.aim-undo { flex: none; border: 0; border-radius: 8px; padding: 10px 12px; font-weight: 700; color: #fff; background: rgba(255, 255, 255, 0.12); }
+.aim-undo:disabled { opacity: 0.35; cursor: default; }
+/* Sandevistan planning on narrow screens: the hint gets the first row, Undo and Confirm the second */
+@media (max-width: 560px) {
+  .aim-bar.plan { flex-wrap: wrap; row-gap: 8px; }
+  .aim-bar.plan .aim-info { flex: 1 1 100%; }
+  .aim-bar.plan .aim-go { flex: 1; }
+}
