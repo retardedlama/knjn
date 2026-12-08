@@ -1687,15 +1687,40 @@ function illFallen() {
   }
   return null;
 }
+// Bang needs the piece Stockfish moved last
+function illLastEnemy() {
+  const G = S.ill;
+  if (!G) return null;
+  for (let i = S.moves.length - 1; i >= (G.startPly || 0); i--) {
+    const m = S.moves[i];
+    if (!m || m.power || m.color === G.c) continue;
+    return { type: m.promotion || m.piece, sq: m.to };
+  }
+  return null;
+}
+// Crazy Diamond needs the last piece Stockfish captured from you (that hasn't been restored)
+function illLost() {
+  const G = S.ill;
+  if (!G) return null;
+  for (let i = S.moves.length - 1; i >= (G.startPly || 0); i--) {
+    const m = S.moves[i];
+    if (!m || m.power || m.color === G.c || !m.captured) continue;
+    const sq = capturedSquare(m)[0];
+    const id = `${i}:${sq}:${m.captured}`;
+    if ((G.restored || []).includes(id)) return null;
+    return { type: m.captured, sq, id };
+  }
+  return null;
+}
 const withHistory = fn => (...a) => {
-  setHistory({ fallen: illFallen() });
+  setHistory({ fallen: illFallen(), last: illLastEnemy(), lost: illLost() });
   return fn(...a);
 };
 const powerTargets = withHistory(rawTargets);
 const powerUsable = withHistory(rawUsable);
 const applyPower = withHistory(rawApply);
 
-const FX_HOLD = { kamehameha: 1000, rasengan: 700, jajanken: 1000, alchemy: 900, shambles: 700, psycho: 800, arise: 700 };
+const FX_HOLD = { kamehameha: 1000, rasengan: 700, jajanken: 1000, alchemy: 900, shambles: 700, psycho: 800, arise: 700, bang: 650, red: 750, fusion: 1000, zoltraak: 900, gates: 900, diamond: 900 };
 let fxHoldUntil = 0;
 const getFx = () =>
   fxEngine ||
@@ -1769,7 +1794,7 @@ function illStart() {
     color, c: color[0], level: S.illSetup.level, energy: 3, used: {}, cd: {}, over: null, result: null,
     thinking: false, target: null, timeStop: 0, last: null, startPly: S.ply, vision: null,
     frozen: [], shields: [], globalShield: 0, aura: 0, command: null, blind: 0,
-    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], chains: [], risen: [], checkpoint: null, sandy: null, sandyN: 0, sandyTrail: [], sandyPlan: [], sandyRun: false,
+    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], chains: [], risen: [], restored: [], checkpoint: null, sandy: null, sandyN: 0, sandyTrail: [], sandyPlan: [], sandyRun: false,
   };
   S.orientation = color;
   progress.set('illLevel', S.illSetup.level);
@@ -2156,6 +2181,7 @@ function renderAimBar() {
     enemy: 'Tap an enemy piece', adjacent: 'Tap the square for the clone', beam: 'Tap the enemy piece to fire at', rank: 'Tap a square on the rank to slash',
     square: 'Tap the centre of the area', ray: 'Tap a square in the direction to fire',
     swap2: 'Tap the enemy piece to trade places with', trade: 'Tap an enemy piece of equal value', shadow: 'Tap where the shadow rises',
+    push: 'Tap the enemy piece to hurl', fuse: 'Tap the piece to fuse with', line: 'Tap a square in the direction to charge', restore: 'Tap where it’s rebuilt',
   }[step];
   let info;
   if (ask) info = ask;
@@ -2240,6 +2266,7 @@ function illResolve(key, picks, opts = {}) {
     pieceCls: pieceCls(beforeBoard, r.to),
     fromCls: pieceCls(beforeBoard, r.from),
     seriesColor: SERIES[p.series].color,
+    tier: p.tier,
     holdMs: FX_HOLD[key] || 0,
     afterCls: r.fen && r.to ? pieceCls(new Chess(r.fen), r.to) : null,
     // every piece before the power, for effects that react to the whole board
@@ -2293,6 +2320,7 @@ function illResolve(key, picks, opts = {}) {
   if (r.temp) G.temps.push(r.temp);
   if (r.chain) G.chains = (G.chains || []).filter(c => c.sq !== r.chain.sq).concat(r.chain);
   if (r.arise) G.risen = (G.risen || []).concat(r.arise.id);
+  if (r.restored) G.restored = (G.restored || []).concat(r.restored.id);
   if (r.banish) G.banished.push(r.banish);
   if (r.exhaust) G.exhausted.push(r.exhaust);
   G.last = { key, text: r.text };
@@ -2304,8 +2332,11 @@ function illResolve(key, picks, opts = {}) {
   }
   if (r.observe) illObserve();
   getFx().power(key, fxData);
-  if (r.removed && r.removed.length) sound.capture();
-  else sound.move();
+  if (key === 'bang') sound.shot(0.45);
+  if (r.removed && r.removed.length) {
+    sound.capture();
+    sound.boom(key === 'bang' ? 0.51 : (FX_HOLD[key] || 250) / 1000, Math.min(3, r.removed.length));
+  } else sound.move();
   if (!r.keepTurn && !illCheckOver()) {
     // while time is stopped, a power counts as one of your moves
     if (G.timeStop > 0 && !r.extraMoves) {

@@ -11,7 +11,7 @@
 // Fan tribute: technique names reference JoJo's Bizarre Adventure, One Piece,
 // Jujutsu Kaisen, Dragon Ball, Naruto, Bleach, Death Note, Attack on Titan,
 // Code Geass, Demon Slayer, Hunter x Hunter, Cyberpunk: Edgerunners, Mob Psycho 100, Re:Zero,
-// Fullmetal Alchemist and Solo Leveling. Not affiliated with their creators.
+// Fullmetal Alchemist, Solo Leveling, Chainsaw Man and Frieren. Not affiliated with their creators.
 import { Chess } from '../vendor/chessjs/chess.js';
 
 const FILES = 'abcdefgh';
@@ -48,6 +48,8 @@ export const SERIES = {
   rezero: { name: 'Re:Zero', color: '#a55cff' },
   fma: { name: 'Fullmetal Alchemist', color: '#38c8ff' },
   sl: { name: 'Solo Leveling', color: '#4c63ff' },
+  csm: { name: 'Chainsaw Man', color: '#ff5a1f' },
+  frieren: { name: 'Frieren', color: '#5fe0b8' },
 };
 
 export const TIERS = [
@@ -112,6 +114,12 @@ export const POWERS = [
     desc: 'Bind an enemy piece with a chain of judgment: if it captures anything in the next 5 turns, the chain kills it right after.', rules: ['Any piece but the king', 'Lasts 5 turns', 'Triggers on a capture'] },
   { key: 'alchemy', tier: 2, name: 'Equivalent Exchange', series: 'fma', cost: 9, cd: 5, steps: ['own', 'trade'],
     desc: 'Clap and transmute: one of your pieces is given up to destroy an enemy piece of equal value anywhere on the board.', rules: ['Equal value only', 'Knight = bishop', 'Any distance', 'Not kings'] },
+  { key: 'bang', tier: 2, name: 'Bang', series: 'csm', cost: 8, cd: 5, steps: [],
+    desc: 'Point a finger and say it: the piece Stockfish moved last bursts apart, wherever it is. A queen is only pinned down for 2 turns.', rules: ['Stockfish’s last-moved piece', 'Any distance, no aiming', 'Queen: frozen 2 turns', 'Not the king'] },
+  { key: 'red', tier: 2, name: 'Reversal: Red', series: 'jjk', cost: 9, cd: 5, steps: ['own', 'push'],
+    desc: 'A blast of repelling force hurls an enemy piece that’s in line with yours 3 squares away. If it crashes into another piece, both are destroyed; thrown off the board, it’s gone.', rules: ['Enemy within 3 squares in a line', 'Thrown 3 squares', 'Crash destroys both (kings survive)', 'Can hit your pieces too'] },
+  { key: 'fusion', tier: 2, name: 'Fusion Dance', series: 'db', cost: 8, cd: 6, uses: 2, steps: ['own', 'fuse'],
+    desc: 'Two of your pieces side by side fuse into one stronger warrior: two pawns become a knight, a pawn and a knight or bishop become a rook, anything bigger becomes a queen.', rules: ['Two adjacent pieces', 'Not kings or queens', 'Lands on the first piece', '2 per game'] },
   { key: 'thunderclap', tier: 2, name: 'Thunderclap and Flash', series: 'ds', cost: 8, cd: 5, steps: ['own', 'dest'],
     desc: 'Thunder Breathing, First Form: a knight or bishop dashes in a straight line and cuts down the first enemy pawn, knight or bishop in its path.', rules: ['Knights & bishops', 'Any direction', 'Range 6', 'Path must be clear'] },
   // ---------- tier 3 · super
@@ -149,6 +157,12 @@ export const POWERS = [
     desc: 'The last enemy piece you captured rises from its shadow as your soldier, next to where it fell. The shadow fades after 6 turns.', rules: ['Last piece you captured', 'Next to where it fell', 'Lasts 6 turns', 'Each fallen piece rises once'] },
   { key: 'rbd', tier: 3, name: 'Return by Death', series: 'rezero', cost: 12, uses: 1, free: true, steps: [],
     desc: 'Set a checkpoint in time. If you are checkmated in the next 10 turns, you return to this exact moment instead.', rules: ['Once per game', 'Lasts 10 turns', 'Only checkmate triggers it', 'Free action'] },
+  { key: 'zoltraak', tier: 3, name: 'Zoltraak', series: 'frieren', cost: 15, uses: 1, steps: ['own'],
+    desc: 'The killing magic: your piece fires bolts in all 8 directions at once. Each bolt destroys the first enemy piece it reaches within 3 squares.', rules: ['8 directions, range 3', 'Blocked by any piece', 'Not queens or kings', 'Once per game'] },
+  { key: 'gates', tier: 3, name: 'Eight Gates: Night Guy', series: 'naruto', cost: 14, uses: 1, steps: ['own', 'line'],
+    desc: 'Open the eighth gate: your piece charges in a straight line to the edge of the board and tears through every enemy piece in its path, then burns out and can’t move for 2 turns.', rules: ['Knight, bishop, rook or queen', 'Any of 8 directions', 'Stops before your pieces and kings', 'Exhausted 2 turns', 'Once per game'] },
+  { key: 'diamond', tier: 3, name: 'Crazy Diamond', series: 'jojo', cost: 12, uses: 1, steps: ['restore'],
+    desc: 'Restore what was broken: the last piece Stockfish captured from you is rebuilt on its square, or right next to it, and fights again.', rules: ['Your last lost piece', 'On its square or next to it', 'Permanent', 'Once per game'] },
   // ---------- tier 4 · ultimate
   { key: 'purple', tier: 4, name: 'Hollow Purple', series: 'jjk', cost: 16, uses: 1, steps: ['own', 'ray'],
     desc: 'Red and blue merge into imaginary mass: a beam erases every piece in a line.', rules: ['Hits your pieces too', 'Kings survive', 'Once per game'] },
@@ -168,12 +182,14 @@ export const POWERS = [
 
 export const POWER = Object.fromEntries(POWERS.map(p => [p.key, p]));
 
-// game history some powers need: `fallen` = the last enemy piece you captured that hasn't
-// risen yet ({ type, sq })
-let HIST = { fallen: null };
+// game history some powers need ({ type, sq } each): `fallen` = the last enemy piece you
+// captured that hasn't risen yet, `last` = the piece Stockfish moved last, `lost` = the last
+// piece Stockfish captured from you that hasn't been restored
+let HIST = { fallen: null, last: null, lost: null };
 export function setHistory(h) {
-  HIST = { fallen: null, ...h };
+  HIST = { fallen: null, last: null, lost: null, ...h };
 }
+const HIST_POWERS = ['arise', 'bang', 'diamond'];
 
 const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
@@ -272,6 +288,75 @@ function shadowSquares(chess) {
   const f = HIST.fallen;
   if (!f) return [];
   return area(f.sq, 1).filter(s => !at(chess, s) && !(f.type === 'p' && !pawnOk(s)));
+}
+
+// Bang: the piece Stockfish moved last, if it's still standing where it landed
+function bangTarget(chess, color) {
+  const l = HIST.last;
+  if (!l) return null;
+  const q = at(chess, l.sq);
+  return q && q.color !== color && q.type !== 'k' && q.type === l.type ? l.sq : null;
+}
+
+// Reversal Red: enemy pieces within 3 squares in a straight line, nothing in between
+function redTargets(chess, from, color) {
+  const out = [];
+  for (const [dx, dy] of DIRS8) {
+    const ray = rayFrom(from, dx, dy, 3);
+    const i = ray.findIndex(s => at(chess, s));
+    if (i >= 0 && isEnemy(chess, ray[i], color)) out.push({ target: ray[i], dx, dy });
+  }
+  return out;
+}
+
+// where a piece thrown 3 squares from `sq` ends up: it lands, crashes into a piece, or flies off
+function redFlight(chess, sq, dx, dy) {
+  const path = [];
+  for (let i = 1; i <= 3; i++) {
+    const s = sqAt(fx(sq) + dx * i, ry(sq) + dy * i);
+    if (!s) return { path, off: true };
+    if (at(chess, s)) return { path, crash: s };
+    path.push(s);
+  }
+  return { path, land: path[path.length - 1] };
+}
+
+// Zoltraak: in each direction, the first piece within 3 squares is hit if it's an enemy
+// pawn, knight, bishop or rook
+function zoltraakRays(chess, from, color) {
+  return DIRS8.map(([dx, dy]) => {
+    const ray = rayFrom(from, dx, dy, 3);
+    const i = ray.findIndex(s => at(chess, s));
+    const hit = i >= 0 && isEnemy(chess, ray[i], color, NOT_QUEEN) ? ray[i] : null;
+    return { dx, dy, path: i >= 0 ? ray.slice(0, i + 1) : ray, hit };
+  });
+}
+
+// Eight Gates: the charge runs to the edge of the board, stopping before your own pieces
+// and kings; only directions that tear through at least one enemy piece count
+function gatesPath(chess, from, color, dx, dy) {
+  const path = [];
+  for (const s of rayFrom(from, dx, dy)) {
+    const q = at(chess, s);
+    if (q && (q.color === color || q.type === 'k')) break;
+    path.push(s);
+  }
+  return path;
+}
+function gatesLines(chess, from, color) {
+  return DIRS8.map(([dx, dy]) => gatesPath(chess, from, color, dx, dy)).filter(path => path.some(s => at(chess, s)));
+}
+
+// Fusion Dance: two pawns → knight, pawn + minor → rook, anything bigger → queen
+const FUSE_OK = ['p', 'n', 'b', 'r'];
+const fusedType = (a, b) => (VALUE[a] + VALUE[b] >= 6 ? 'q' : VALUE[a] + VALUE[b] >= 4 ? 'r' : 'n');
+const fusable = (chess, sq, color) => isOwn(chess, sq, color) && FUSE_OK.includes(at(chess, sq).type);
+
+// Crazy Diamond: where your lost piece can be rebuilt (its square, or next to it)
+function restoreSquares(chess) {
+  const l = HIST.lost;
+  if (!l) return [];
+  return area(l.sq, 1).filter(s => !at(chess, s) && !(l.type === 'p' && !pawnOk(s)));
 }
 
 function touching(chess, sq, color) {
@@ -408,7 +493,7 @@ function validate(newFen, color) {
  */
 const targetCache = new Map();
 export function targets(key, fen, color, picks = []) {
-  const id = [key, fen, color, ...picks, key === 'arise' ? JSON.stringify(HIST.fallen) : ''].join('|');
+  const id = [key, fen, color, ...picks, HIST_POWERS.includes(key) ? JSON.stringify(HIST) : ''].join('|');
   if (targetCache.has(id)) return targetCache.get(id);
   const steps = POWER[key].steps.length;
   const works = list => {
@@ -525,6 +610,19 @@ function rawTargets(key, fen, color, picks = []) {
     }
     case 'arise':
       return shadowSquares(chess);
+    case 'red':
+      if (step === 'own') return own.filter(s => at(chess, s).type !== 'k' && redTargets(chess, s, color).length);
+      return redTargets(chess, picks[0], color).map(t => t.target);
+    case 'fusion':
+      if (step === 'own') return own.filter(s => fusable(chess, s, color) && around(s).some(a => fusable(chess, a, color)));
+      return around(picks[0]).filter(a => fusable(chess, a, color));
+    case 'zoltraak':
+      return own.filter(s => at(chess, s).type !== 'k' && zoltraakRays(chess, s, color).some(x => x.hit));
+    case 'gates':
+      if (step === 'own') return ownType(['n', 'b', 'r', 'q']).filter(s => gatesLines(chess, s, color).length);
+      return gatesLines(chess, picks[0], color).flat();
+    case 'diamond':
+      return restoreSquares(chess);
     default:
       return [];
   }
@@ -557,6 +655,8 @@ export function usable(key, fen, color) {
     case 'conqueror':
     case 'tsukuyomi':
       return ALL.some(s => isEnemy(chess, s, color));
+    case 'bang':
+      return !!bangTarget(chess, color) && !applyPower(key, fen, color).error;
     default:
       return targets(key, fen, color, []).length > 0;
   }
@@ -993,6 +1093,104 @@ export function applyPower(key, fen, color, picks = [], opts = {}) {
       r.arise = f;
       r.area = [r.to];
       r.text = `the fallen ${NAME[f.type]} rose from the shadows on ${r.to} for 6 turns`;
+      break;
+    }
+    case 'bang': {
+      const sq = bangTarget(chess, color);
+      if (!sq) return { error: 'The piece Stockfish moved last is gone.' };
+      const t = chess.get(sq).type;
+      r.to = sq;
+      r.from = kingOf(chess, color);
+      r.area = [sq];
+      if (t === 'q') {
+        r.freeze = [{ sq, turns: 2, kind: 'paralysis' }];
+        r.text = `bang: the queen on ${sq} is pinned down for 2 turns`;
+      } else {
+        r.removed = removeSafely(chess, [sq], color);
+        if (!r.removed.length) return { error: 'That would leave your king in check.' };
+        r.text = `bang: the ${NAME[t]} on ${sq} burst apart`;
+      }
+      break;
+    }
+    case 'red': {
+      r.from = picks[0];
+      const hit = redTargets(chess, r.from, color).find(t => t.target === picks[1]);
+      if (!hit) return { error: 'Nothing to hurl there.' };
+      r.to = hit.target;
+      const q = chess.get(r.to);
+      const fl = redFlight(chess, r.to, hit.dx, hit.dy);
+      const crashed = fl.crash ? chess.get(fl.crash) : null;
+      r.flight = { from: r.to, dx: hit.dx, dy: hit.dy, path: fl.path, crash: fl.crash || null, off: !!fl.off };
+      r.area = [r.to, ...fl.path, ...(fl.crash ? [fl.crash] : [])];
+      if (fl.land && !(q.type === 'p' && !pawnOk(fl.land))) {
+        chess.remove(r.to);
+        chess.put(q, fl.land);
+        r.moved.push([r.to, fl.land]);
+        r.text = `the ${NAME[q.type]} was hurled from ${r.to} to ${fl.land}`;
+      } else {
+        r.removed = removeSafely(chess, [r.to, ...(fl.crash ? [fl.crash] : [])], color);
+        if (!r.removed.includes(r.to)) return { error: 'That would leave your king in check.' };
+        if (crashed) r.text = r.removed.includes(fl.crash) ? `the ${NAME[q.type]} crashed into the ${NAME[crashed.type]} on ${fl.crash}: both destroyed` : `the ${NAME[q.type]} smashed against the ${NAME[crashed.type]} on ${fl.crash}`;
+        else r.text = fl.off ? `the ${NAME[q.type]} was hurled off the board` : `the ${NAME[q.type]} was crushed against the edge`;
+      }
+      break;
+    }
+    case 'fusion': {
+      [r.to, r.from] = picks;
+      const a = chess.get(r.to);
+      const b = chess.get(r.from);
+      const into = fusedType(a.type, b.type);
+      chess.remove(r.from);
+      chess.remove(r.to);
+      chess.put({ type: into, color }, r.to);
+      r.moved = [[r.from, r.to]];
+      r.transformed = [r.to];
+      r.fused = [r.to, r.from];
+      r.area = [r.to, r.from];
+      r.text = `the ${NAME[a.type]} and the ${NAME[b.type]} fused into a ${NAME[into]} on ${r.to}`;
+      break;
+    }
+    case 'zoltraak': {
+      r.from = r.to = picks[0];
+      const rays = zoltraakRays(chess, r.from, color);
+      r.rays = rays.map(x => ({ dx: x.dx, dy: x.dy, path: x.path, hit: x.hit }));
+      r.area = rays.flatMap(x => x.path);
+      r.removed = removeSafely(chess, rays.map(x => x.hit).filter(Boolean), color);
+      if (!r.removed.length) return { error: 'That would leave your king in check.' };
+      r.hits = r.removed;
+      r.text = `Zoltraak: ${r.removed.length} piece${r.removed.length === 1 ? '' : 's'} destroyed`;
+      break;
+    }
+    case 'gates': {
+      r.from = picks[0];
+      const dx = Math.sign(fx(picks[1]) - fx(r.from));
+      const dy = Math.sign(ry(picks[1]) - ry(r.from));
+      const path = gatesPath(chess, r.from, color, dx, dy);
+      const victims = path.filter(s => at(chess, s));
+      if (!victims.length) return { error: 'Nothing to tear through that way.' };
+      const q = chess.get(r.from);
+      r.to = path[path.length - 1];
+      for (const s of victims) chess.remove(s);
+      chess.remove(r.from);
+      chess.put(q, r.to);
+      r.removed = victims;
+      r.moved = [[r.from, r.to]];
+      r.area = path;
+      r.path = [r.from, ...path];
+      r.exhaust = { sq: r.to, turns: 3 };
+      r.text = `the ${NAME[q.type]} charged to ${r.to} through ${victims.length} piece${victims.length === 1 ? '' : 's'}, and burns out for 2 turns`;
+      break;
+    }
+    case 'diamond': {
+      const l = HIST.lost;
+      if (!l) return { error: 'You haven’t lost a piece yet.' };
+      r.to = picks[0];
+      r.from = l.sq;
+      chess.put({ type: l.type, color }, r.to);
+      r.restored = l;
+      r.transformed = [r.to];
+      r.area = [r.to];
+      r.text = `Crazy Diamond rebuilt your ${NAME[l.type]} on ${r.to}`;
       break;
     }
     case 'jajanken': {

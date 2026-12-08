@@ -84,6 +84,20 @@ export const sound = {
     knock(t + 0.03, 110, 4.5, 1.6);
     knock(t + 0.25, 70, 3.5, 1.4);
   },
+  // a deep, punchy boom when pieces are destroyed (bigger for more pieces)
+  boom(t = 0, n = 1) {
+    if (!enabled) return;
+    knock(t, 70, 3.5 + n, 1.1);
+    knock(t, 220, 2.2, 0.35);
+    knock(t + 0.02, 1400, 0.8, 0.12);
+  },
+  // a sharp crack with a low tail
+  shot(t = 0) {
+    if (!enabled) return;
+    knock(t, 2500, 2.2, 0.05);
+    knock(t, 600, 2.5, 0.18);
+    knock(t + 0.01, 90, 4, 0.7);
+  },
   done() {
     if (!enabled) return;
     [523, 659, 784, 1047].forEach((f, i) => tone(i * 0.09, f, 0.25, 'sine', 0.09));

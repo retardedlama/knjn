@@ -55,6 +55,11 @@ function sandyColor(age) {
   return c;
 }
 
+// powers whose effect breaks the destroyed pieces at the moment of their own hits
+const SELF_SHATTER = new Set(['bang', 'red', 'zoltraak', 'gates', 'london']);
+// when the hit lands in effects that already keep their victims on the board until then
+const HIT_MS = { kamehameha: 860, alchemy: 620, rasengan: 560, jajanken: 820 };
+
 export class FxEngine {
   constructor(wrap, board, orientation, state) {
     this.wrap = wrap;
@@ -174,10 +179,11 @@ export class FxEngine {
     }
     this.items = this.items.filter(it => it.t < it.dur);
     this.drawParticles(ctx, dt);
+    const bars = this.drawBars(ctx, dt);
     const b = this.bctx;
     b.globalCompositeOperation = 'copy';
     b.drawImage(this.canvas, 0, 0, this.bloom.width, this.bloom.height);
-    if (this.items.length || this.parts.length || persistent || decals) requestAnimationFrame(t => this.frame(t));
+    if (this.items.length || this.parts.length || persistent || decals || bars) requestAnimationFrame(t => this.frame(t));
     else {
       ctx.clearRect(0, 0, this.w, this.w);
       b.clearRect(0, 0, this.bloom.width, this.bloom.height);
@@ -994,6 +1000,323 @@ export class FxEngine {
   }
 
   // one tomoe (comma) at the origin; its tail sweeps toward +x
+  // a destroyed piece breaks into shards of its own artwork that spin away and fade;
+  // `from` biases the blast direction (shards fly away from that point)
+  shatter(sq, cls, delay = 0, { from = null, force = 1, glow = '#ffd9a0' } = {}) {
+    const s = this.s;
+    const c = typeof sq === 'string' ? this.pos(sq) : sq;
+    const e = this.pieceImg(cls);
+    // a fan of triangles around an off-centre point covers the square
+    const cx = rand(-0.12, 0.12) * s;
+    const cy = rand(-0.12, 0.12) * s;
+    const ring = [];
+    const n = 11;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + rand(-0.18, 0.18);
+      const r = s * 0.62;
+      ring.push([Math.max(-s / 2, Math.min(s / 2, Math.cos(a) * r)), Math.max(-s / 2, Math.min(s / 2, Math.sin(a) * r))]);
+    }
+    const bias = from ? Math.atan2(c.y - from.y, c.x - from.x) : null;
+    const shards = ring.map((p, i) => {
+      const q = ring[(i + 1) % n];
+      const gx = (cx + p[0] + q[0]) / 3;
+      const gy = (cy + p[1] + q[1]) / 3;
+      let a = Math.atan2(gy, gx);
+      if (bias !== null) a = bias + (a - bias) * 0.45;
+      const v = s * rand(2.2, 4.4) * force;
+      return { pts: [[cx - gx, cy - gy], [p[0] - gx, p[1] - gy], [q[0] - gx, q[1] - gy]], gx, gy, vx: Math.cos(a) * v, vy: Math.sin(a) * v - s * 1.2, vr: rand(-9, 9) };
+    });
+    this.add((ctx, t, k) => {
+      const img = e.img;
+      if (!img) return;
+      for (const sh of shards) {
+        const x = c.x + sh.gx + sh.vx * t;
+        const y = c.y + sh.gy + sh.vy * t + s * 4.5 * t * t;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(sh.vr * t);
+        ctx.globalAlpha = 1 - ease.in(k);
+        ctx.beginPath();
+        sh.pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+        ctx.closePath();
+        ctx.save();
+        ctx.clip();
+        ctx.drawImage(img, -sh.gx - s / 2, -sh.gy - s / 2, s, s);
+        ctx.restore();
+        // the broken edges glow hot for a moment
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = (1 - clamp01(k / 0.4)) * 0.9;
+        ctx.strokeStyle = glow;
+        ctx.lineWidth = Math.max(1, s * 0.025);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }, 1.1, delay);
+    this.sparks(c.x, c.y, [glow, '#ffffff'], 12, 0.8, { delay });
+  }
+
+  // the piece's own artwork (not a silhouette), drawn centred and sized to `size`
+  drawPiece(ctx, cls, x, y, size, alpha = 1) {
+    const e = cls && this.pieceImg(cls);
+    if (!e || !e.img) return;
+    const a = ctx.globalAlpha;
+    ctx.globalAlpha = a * alpha;
+    ctx.drawImage(e.img, x - size / 2, y - size / 2, size, size);
+    ctx.globalAlpha = a;
+  }
+
+  // the camera pushes in toward a point and settles back (skipped for reduced motion)
+  camera(pt, { zoom = 1.07, dur = 900, rot = 0 } = {}) {
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!this.wrap.animate) return;
+    const ox = ((pt.x / this.w) * 100).toFixed(1);
+    const oy = ((pt.y / this.w) * 100).toFixed(1);
+    if (this.cam) this.cam.cancel();
+    this.cam = this.wrap.animate(
+      [
+        { scale: '1', rotate: '0deg', transformOrigin: `${ox}% ${oy}%` },
+        { scale: `${zoom}`, rotate: `${rot}deg`, transformOrigin: `${ox}% ${oy}%`, offset: 0.3 },
+        { scale: `${1 + (zoom - 1) * 0.7}`, rotate: `${rot * 0.5}deg`, transformOrigin: `${ox}% ${oy}%`, offset: 0.75 },
+        { scale: '1', rotate: '0deg', transformOrigin: `${ox}% ${oy}%` },
+      ],
+      { duration: dur, easing: 'cubic-bezier(.2,.8,.3,1)' },
+    );
+  }
+
+  // cinematic black bars slide in from the top and bottom (drawn over everything else)
+  letterbox(dur = 1.6) {
+    this.bars = { t: 0, dur };
+    this.wake();
+  }
+
+  drawBars(ctx, dt) {
+    const b = this.bars;
+    if (!b) return false;
+    b.t += dt;
+    const k = clamp01(b.t / b.dur);
+    const h = this.w * 0.085 * (k < 0.12 ? ease.out(k / 0.12) : k > 0.85 ? 1 - ease.in((k - 0.85) / 0.15) : 1);
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, this.w, h);
+    ctx.fillRect(0, this.w - h, this.w, h);
+    ctx.restore();
+    if (k >= 1) this.bars = null;
+    return true;
+  }
+
+  // keep the real piece on a square invisible for a while, as an effect shows it arriving
+  // (the board may re-render meanwhile, so whatever piece is on that square stays hidden)
+  hidePiece(sq, ms) {
+    const until = performance.now() + ms;
+    const hidden = new Set();
+    const loop = () => {
+      const done = performance.now() >= until;
+      for (const el of this.board.querySelectorAll('piece')) {
+        if (el.classList.contains('fx-ghost')) continue;
+        if (!done && el.cgKey === sq) {
+          el.style.opacity = '0';
+          hidden.add(el);
+        } else if (hidden.has(el)) {
+          el.style.opacity = '';
+          hidden.delete(el);
+        }
+      }
+      if (!done) requestAnimationFrame(loop);
+    };
+    loop();
+  }
+
+  // the reverse of a shatter: shards fly in from all around and fit back into the piece
+  assemble(pt, cls, { dur = 0.9, delay = 0, glow = '#ff7ad9' } = {}) {
+    const s = this.s;
+    const e = this.pieceImg(cls);
+    const n = 11;
+    const cx = rand(-0.1, 0.1) * s;
+    const cy = rand(-0.1, 0.1) * s;
+    const ring = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + rand(-0.18, 0.18);
+      ring.push([Math.max(-s / 2, Math.min(s / 2, Math.cos(a) * s * 0.62)), Math.max(-s / 2, Math.min(s / 2, Math.sin(a) * s * 0.62))]);
+    }
+    const shards = ring.map((p, i) => {
+      const q = ring[(i + 1) % n];
+      const gx = (cx + p[0] + q[0]) / 3;
+      const gy = (cy + p[1] + q[1]) / 3;
+      const a = Math.atan2(gy, gx) + rand(-0.7, 0.7);
+      const r = s * rand(1.6, 3.4);
+      return { pts: [[cx - gx, cy - gy], [p[0] - gx, p[1] - gy], [q[0] - gx, q[1] - gy]], gx, gy, sx: Math.cos(a) * r, sy: Math.sin(a) * r, rot: rand(-7, 7), lag: rand(0, 0.3) };
+    });
+    this.add((ctx, t, k) => {
+      const img = e.img;
+      if (!img) return;
+      for (const sh of shards) {
+        const u = ease.inOut(clamp01((k - sh.lag) / (1 - sh.lag)));
+        ctx.save();
+        ctx.translate(pt.x + sh.gx + sh.sx * (1 - u), pt.y + sh.gy + sh.sy * (1 - u));
+        ctx.rotate(sh.rot * (1 - u));
+        ctx.globalAlpha = clamp01(k * 5);
+        ctx.beginPath();
+        sh.pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+        ctx.closePath();
+        ctx.save();
+        ctx.clip();
+        ctx.drawImage(img, -sh.gx - s / 2, -sh.gy - s / 2, s, s);
+        ctx.restore();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.25 + 0.75 * (1 - u);
+        ctx.strokeStyle = glow;
+        ctx.lineWidth = Math.max(1, s * 0.03);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }, dur, delay);
+  }
+
+  heartPath(ctx, x, y, r) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + r * 0.7);
+    ctx.bezierCurveTo(x - r * 1.2, y - r * 0.1, x - r * 0.6, y - r * 0.95, x, y - r * 0.4);
+    ctx.bezierCurveTo(x + r * 0.6, y - r * 0.95, x + r * 1.2, y - r * 0.1, x, y + r * 0.7);
+    ctx.closePath();
+  }
+
+  // an eye whose iris is concentric rings of gold and orange
+  ringEye(ctx, x, y, w, open, t) {
+    const h = w * 0.42 * open;
+    const base = ctx.globalAlpha;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = base * 0.4;
+    ctx.drawImage(this.sprite('#ff8a1f'), -w * 1.6, -w * 1.6, w * 3.2, w * 3.2);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = base;
+    const almond = () => {
+      ctx.beginPath();
+      ctx.moveTo(-w, 0);
+      ctx.quadraticCurveTo(0, -h * 2, w, 0);
+      ctx.quadraticCurveTo(0, h * 2, -w, 0);
+      ctx.closePath();
+    };
+    almond();
+    ctx.fillStyle = 'rgba(25,0,0,0.9)';
+    ctx.fill();
+    this.glowStroke(ctx, almond, '#ffb03a', Math.max(1, w * 0.05));
+    almond();
+    ctx.clip();
+    for (let i = 4; i >= 1; i--) {
+      ctx.beginPath();
+      ctx.arc(0, 0, w * 0.11 * i + Math.sin(t * 6 + i) * w * 0.008, 0, TAU);
+      ctx.strokeStyle = i % 2 ? '#ffcf4a' : '#ff7a1a';
+      ctx.lineWidth = Math.max(1, w * 0.045);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ffe9a8';
+    ctx.beginPath();
+    ctx.arc(0, 0, w * 0.05, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // a rotating magic circle: double rings with glyph marks, an eight-pointed star, inner rings
+  magicCircle(ctx, x, y, R, t, color, simple = false) {
+    const base = ctx.globalAlpha;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = base * 0.3;
+    ctx.drawImage(this.sprite(color), -R * 1.4, -R * 1.4, R * 2.8, R * 2.8);
+    ctx.globalAlpha = base;
+    const lw = Math.max(1, R * 0.03);
+    const ring = r => this.glowStroke(ctx, () => {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TAU);
+    }, color, lw);
+    ring(R);
+    ring(R * 0.86);
+    ctx.save();
+    ctx.rotate(t * 0.8);
+    ctx.strokeStyle = '#e8fff8';
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * TAU;
+      if (i % 3 === 0) {
+        const mx = Math.cos(a) * R * 0.93;
+        const my = Math.sin(a) * R * 0.93;
+        const dd = R * 0.045;
+        ctx.moveTo(mx + dd, my);
+        ctx.lineTo(mx, my + dd);
+        ctx.lineTo(mx - dd, my);
+        ctx.lineTo(mx, my - dd);
+        ctx.closePath();
+      } else {
+        ctx.moveTo(Math.cos(a) * R * 0.89, Math.sin(a) * R * 0.89);
+        ctx.lineTo(Math.cos(a) * R * 0.97, Math.sin(a) * R * 0.97);
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+    if (!simple) {
+      ctx.save();
+      ctx.rotate(-t * 1.3);
+      this.glowStroke(ctx, () => {
+        ctx.beginPath();
+        for (let j = 0; j < 2; j++) {
+          for (let i = 0; i <= 4; i++) {
+            const a = (i / 4) * TAU + (j * Math.PI) / 4;
+            if (i) ctx.lineTo(Math.cos(a) * R * 0.8, Math.sin(a) * R * 0.8);
+            else ctx.moveTo(Math.cos(a) * R * 0.8, Math.sin(a) * R * 0.8);
+          }
+        }
+      }, color, lw);
+      ring(R * 0.5);
+      ctx.restore();
+    }
+    ring(R * 0.28);
+    ctx.restore();
+  }
+
+  // a stylised dragon head pointing along `ang`: a horned arrowhead with glowing eyes
+  dragonHead(ctx, x, y, ang, L, color) {
+    const base = ctx.globalAlpha;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = base * 0.6;
+    ctx.drawImage(this.sprite(color), -L, -L, L * 2, L * 2);
+    ctx.globalAlpha = base;
+    ctx.beginPath();
+    ctx.moveTo(L * 0.6, 0);
+    ctx.lineTo(L * 0.25, -L * 0.12);
+    ctx.lineTo(L * 0.1, -L * 0.22);
+    ctx.lineTo(-L * 0.18, -L * 0.55);
+    ctx.lineTo(-L * 0.08, -L * 0.25);
+    ctx.lineTo(-L * 0.5, -L * 0.34);
+    ctx.lineTo(-L * 0.3, -L * 0.08);
+    ctx.lineTo(-L * 0.3, L * 0.08);
+    ctx.lineTo(-L * 0.5, L * 0.34);
+    ctx.lineTo(-L * 0.08, L * 0.25);
+    ctx.lineTo(-L * 0.18, L * 0.55);
+    ctx.lineTo(L * 0.1, L * 0.22);
+    ctx.lineTo(L * 0.25, L * 0.12);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = '#ffe0d0';
+    ctx.lineWidth = Math.max(1, L * 0.035);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    for (const sy of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(L * 0.14, sy * L * 0.1, L * 0.07, L * 0.025, sy * 0.3, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // an almond-shaped eye of light; open runs from 0 (shut) to 1
   eyeGlyph(ctx, x, y, w, open, t, color) {
     const h = w * 0.42 * open;
@@ -2071,6 +2394,21 @@ export class FxEngine {
       this.cutIn(d.seriesColor, d.fromCls && d.fromCls.startsWith(mine) ? d.fromCls : `${mine} king`);
     }
     for (const sq of d.removed || []) this.scorch(sq, (d.holdMs || 300) / 1000);
+    // destroyed pieces stay on the board until the hit, then shatter (powers that time their
+    // own hits do it themselves)
+    if (!SELF_SHATTER.has(key)) {
+      const ms = HIT_MS[key] || 250;
+      if (!HIT_MS[key]) this.holdVictims(d.victims, ms);
+      for (const v of d.victims || []) this.shatter(v.sq, v.cls, ms / 1000);
+    }
+    // big powers get the cinema treatment: the camera pushes in and black bars slide in
+    const focus = d.to ? P(d.to) : kingP;
+    if (d.tier >= 3 || (d.removed || []).length >= 2) this.camera(focus, { zoom: d.tier >= 4 ? 1.1 : 1.065, dur: d.tier >= 4 ? 1300 : 950, rot: d.tier >= 4 ? rand(-1.2, 1.2) : 0 });
+    if (d.tier >= 3) this.letterbox(d.tier >= 4 ? 2.3 : 1.7);
+    if (d.tier >= 4) {
+      this.speedLines(focus.x, focus.y, { dur: 0.6, n: 60, inner: 1.6, delay: 0.05 });
+      this.flash('#ffffff', { dur: 0.25, alpha: 0.5, delay: 0.55 });
+    }
     switch (key) {
       case 'observe': {
         // the world goes dark and still; an eye of light opens over the king, a radar sweep
@@ -2762,6 +3100,34 @@ export class FxEngine {
         this.invertWave(kingP);
         this.clock(kingP.x, kingP.y, { r: fast ? 3 : 2.5, speed: fast ? 40 : 2.5, dur: 1.5 });
         for (let i = 0; i < 3; i++) this.shock(kingP.x, kingP.y, { r0: 0.3, r1: 11, color: '#ffd23d', width: 0.025, delay: i * 0.2, dur: 1 });
+        if (fast) {
+          // days pass in an instant: the light flickers between day and night faster and
+          // faster as suns race across the sky
+          this.add((ctx, t, k) => {
+            const day = Math.sin(t * t * 16 + t * 6) > 0;
+            ctx.globalAlpha = env(k, 0.08, 0.8) * 0.3;
+            ctx.globalCompositeOperation = day ? 'lighter' : 'source-over';
+            ctx.fillStyle = day ? '#fff6d8' : '#000814';
+            ctx.fillRect(0, 0, W, W);
+          }, 1.9);
+          let at = 0;
+          for (let i = 0; i < 8; i++) {
+            const dur = Math.max(0.12, 0.45 * Math.pow(0.8, i));
+            this.add((ctx, t, k) => {
+              const a = Math.PI + k * Math.PI;
+              const x = W / 2 + Math.cos(a) * W * 0.7;
+              const y = W * 0.95 + Math.sin(a) * W * 0.85;
+              ctx.globalCompositeOperation = 'lighter';
+              ctx.globalAlpha = Math.sin(k * Math.PI);
+              this.glowStroke(ctx, () => {
+                ctx.beginPath();
+                ctx.ellipse(W / 2, W * 0.95, W * 0.7, W * 0.85, 0, a - 0.6, a);
+              }, '#ffd23d', Math.max(1, s * 0.05));
+              ctx.drawImage(this.sprite('#ffd23d'), x - s * 0.9, y - s * 0.9, s * 1.8, s * 1.8);
+            }, dur, at);
+            at += dur * 0.85;
+          }
+        }
         if (fast)
           for (let i = 0; i < 44; i++) {
             const y = rand(0, W);
@@ -3296,8 +3662,46 @@ export class FxEngine {
       case 'spiritbomb': {
         const p = P(d.to);
         const top = { x: p.x, y: p.y - s * 1.7 };
+        // the sky darkens, streams of energy spiral in from every edge of the board and the
+        // orb swells over the target, its shadow growing on the squares below
+        this.vignette('rgba(0,10,40,0.98)', { dur: 2.3, alpha: 0.7 });
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = env(k, 0.1, 0.75) * 0.35;
+          ctx.fillStyle = '#020820';
+          ctx.fillRect(0, 0, W, W);
+        }, 2.3);
+        const streams = Array.from({ length: 14 }, (_, i) => ({ a: (i / 14) * TAU + rand(-0.15, 0.15), r0: W * rand(0.7, 0.95), spin: rand(1.2, 2) * (i % 2 ? 1 : -1), off: Math.random() }));
+        const along = (st, u) => {
+          const r = st.r0 * (1 - u) + s * 0.6 * u;
+          const a = st.a + st.spin * u;
+          return [top.x + Math.cos(a) * r, top.y + Math.sin(a) * r];
+        };
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = env(k, 0.1, 0.7) * 0.8;
+          for (const st of streams) {
+            this.glowStroke(ctx, () => {
+              ctx.beginPath();
+              for (let j = 0; j <= 24; j++) {
+                const [x, y] = along(st, j / 24);
+                if (j) ctx.lineTo(x, y);
+                else ctx.moveTo(x, y);
+              }
+            }, '#7fc4ff', Math.max(1, s * 0.015));
+            const [x, y] = along(st, (t * 0.9 + st.off) % 1);
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.drawImage(this.sprite('#cfeaff'), x - s * 0.22, y - s * 0.22, s * 0.44, s * 0.44);
+            ctx.restore();
+          }
+        }, 2.3);
+        this.add((ctx, t, k) => {
+          const R = s * 1.6 * ease.out(clamp01(k / 0.5));
+          ctx.globalAlpha = env(k, 0.1, 0.7) * 0.4;
+          ctx.drawImage(this.sprite('rgba(0,10,40,0.9)', 'soft'), p.x - R, p.y - R, R * 2, R * 2);
+        }, 2.2);
+        for (let i = 0; i < 3; i++) this.shock(top.x, top.y, { r0: 0.8, r1: 4, color: '#9fd6ff', width: 0.03, delay: 0.5 + i * 0.4, dur: 0.8 });
         for (let i = 0; i < 150; i++) this.particle({ x: rand(0, W), y: rand(0, W), target: top, pull: 1.7, life: 1.5, size: rand(0.03, 0.06) * s, color: pick(['#ffffff', '#9fd6ff', '#cfeaff']), delay: rand(0, 0.6), fadeIn: true });
-        this.orb(top.x, top.y, { r: 0.75, color: '#7fc4ff', dur: 1.8, delay: 0.3, grow: 0.6, crackle: '#ffffff' });
+        this.orb(top.x, top.y, { r: 0.95, color: '#7fc4ff', dur: 2.1, delay: 0.3, grow: 0.7, crackle: '#ffffff' });
         break;
       }
 
@@ -3441,7 +3845,10 @@ export class FxEngine {
           const p = P(sq);
           const at = strikeAt(i);
           const v = (d.victims || []).find(x => x.sq === sq);
-          if (v) this.holdVictims([v], at * 1000 + 40);
+          if (v) {
+            this.holdVictims([v], at * 1000 + 40);
+            this.shatter(sq, v.cls, at + 0.04, { glow: '#bfe6ff', force: 1.3 });
+          }
           // a jagged main channel from the clouds, with forks, flickering for a moment
           const top = { x: p.x + rand(-1.2, 1.2) * s, y: -s * 0.2 };
           const pts = [top];
@@ -3833,6 +4240,411 @@ export class FxEngine {
         break;
       }
 
+      case 'bang': {
+        // the world freezes red, a ringed eye opens over your king, a muzzle flash and a hot
+        // tracer cross the board in an instant, and the piece bursts apart in fire and ink
+        // (a queen is slammed down under a crushing ring instead)
+        const p = P(d.to);
+        const K = kingP;
+        const orange = '#ff5a1f';
+        const ang = Math.atan2(p.y - K.y, p.x - K.x);
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = env(k, 0.05, 0.6) * 0.5;
+          ctx.fillStyle = '#1a0003';
+          ctx.fillRect(0, 0, W, W);
+        }, 1.5);
+        this.vignette('rgba(90,0,0,0.98)', { dur: 1.5, alpha: 0.75 });
+        this.add((ctx, t, k) => {
+          const open = k < 0.25 ? ease.back(k / 0.25) : k > 0.75 ? 1 - ease.in((k - 0.75) / 0.25) : 1;
+          this.ringEye(ctx, K.x, K.y, s * 0.6, Math.max(0.02, open), t);
+        }, 1.1);
+        const fire = 0.45;
+        const hit = fire + 0.06;
+        this.starburst(K.x, K.y, { r: 1.2, color: '#ffd23d', points: 6, dur: 0.18, delay: fire });
+        this.shock(K.x, K.y, { r1: 1.8, color: '#ffd23d', width: 0.04, delay: fire, dur: 0.3 });
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = 1 - k;
+          this.glowStroke(ctx, () => {
+            ctx.beginPath();
+            ctx.moveTo(K.x, K.y);
+            ctx.lineTo(p.x, p.y);
+          }, orange, Math.max(1, s * 0.06 * (1 - k)));
+        }, 0.4, fire);
+        for (let i = 1; i <= 4; i++) {
+          const f = i / 5;
+          this.shock(K.x + (p.x - K.x) * f, K.y + (p.y - K.y) * f, { r1: 0.7, color: '#ffb36b', width: 0.03, dur: 0.3, delay: fire + f * 0.06 });
+        }
+        setTimeout(() => {
+          this.impact(true);
+          this.shake('fx-quake', 600);
+        }, hit * 1000);
+        this.flash('#ff2a1a', { dur: 0.3, alpha: 0.45, delay: hit });
+        if ((d.removed || []).length) {
+          this.holdVictims(d.victims, hit * 1000);
+          for (const v of d.victims || []) this.shatter(v.sq, v.cls, hit, { from: K, force: 1.5, glow: orange });
+          this.starburst(p.x, p.y, { r: 1.9, color: orange, points: 12, dur: 0.35, delay: hit });
+          this.shock(p.x, p.y, { r1: 3.6, color: orange, width: 0.07, delay: hit });
+          this.shock(p.x, p.y, { r1: 2.2, color: '#ffffff', width: 0.03, delay: hit + 0.05 });
+          for (let i = 0; i < 20; i++) {
+            const a = ang + rand(-0.9, 0.9);
+            const v = s * rand(3, 7);
+            this.particle({ x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 4, life: rand(0.5, 0.9), size: rand(0.1, 0.22) * s, size1: rand(0.03, 0.06) * s, color: pick(['#120005', '#2a0008', '#5a0a10']), shape: 'smoke', add: false, delay: hit });
+          }
+          this.sparks(p.x, p.y, ['#ffd23d', orange, '#ffffff'], 32, 1.5, { delay: hit, dir: ang, spread: 0.8 });
+        } else {
+          this.add((ctx, t, k) => {
+            const R = s * (1.5 - 0.9 * ease.in(clamp01(k / 0.22)));
+            ctx.globalAlpha = env(k, 0.02, 0.7);
+            this.glowStroke(ctx, () => {
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, R, 0, TAU);
+            }, orange, Math.max(1, s * 0.07));
+          }, 1.1, hit - 0.05);
+          this.cracks(p.x, p.y, { n: 9, len: 1.6, delay: hit + 0.2 });
+          this.shock(p.x, p.y, { r1: 2.6, color: orange, width: 0.05, delay: hit + 0.2 });
+        }
+        break;
+      }
+
+      case 'red': {
+        // a crimson sphere winds up on your piece, pushing light outward, and fires; the
+        // enemy is hurled along its path, spinning, and crashes or flies off the board
+        const a = P(d.from);
+        const b = P(d.to);
+        const red = '#ff2440';
+        const fl = d.flight || { path: [] };
+        const len = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+        const ux = (b.x - a.x) / len;
+        const uy = (b.y - a.y) / len;
+        const last = fl.path.length ? P(fl.path[fl.path.length - 1]) : b;
+        const crash = fl.crash ? P(fl.crash) : null;
+        const end = crash ? { x: crash.x - ux * s * 0.5, y: crash.y - uy * s * 0.5 } : fl.off ? { x: last.x + ux * s * 2.5, y: last.y + uy * s * 2.5 } : last;
+        const landed = !(d.removed || []).includes(d.to);
+        const charge = 0.38;
+        const hit = charge + 0.12;
+        const fly = 0.32;
+        const land = hit + fly;
+        this.vignette('rgba(60,0,10,0.97)', { dur: 1.5, alpha: 0.55 });
+        this.add((ctx, t, k) => {
+          const R = s * 0.34 * ease.out(clamp01(k / 0.7));
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(this.sprite(red), a.x - R * 2.6, a.y - R * 2.6, R * 5.2, R * 5.2);
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(a.x, a.y, Math.max(0.5, R * 0.45), 0, TAU);
+          ctx.fill();
+        }, charge + 0.04);
+        for (let i = 0; i < 30; i++) {
+          const g = rand(0, TAU);
+          this.particle({ x: a.x + Math.cos(g) * s * 0.15, y: a.y + Math.sin(g) * s * 0.15, vx: Math.cos(g) * s * rand(2, 4), vy: Math.sin(g) * s * rand(2, 4), drag: 3, life: rand(0.3, 0.5), size: rand(0.04, 0.07) * s, color: pick([red, '#ff8a9a', '#ffffff']), shape: 'spark', delay: rand(0, charge * 0.8) });
+        }
+        for (let i = 0; i < 3; i++) this.shock(a.x, a.y, { r0: 0.1, r1: 1.5, color: red, width: 0.03, dur: 0.3, delay: i * 0.11 });
+        this.add((ctx, t, k) => {
+          const e = ease.in(k);
+          const x = a.x + (b.x - a.x) * e;
+          const y = a.y + (b.y - a.y) * e;
+          const e0 = Math.max(0, e - 0.5);
+          this.glowStroke(ctx, () => {
+            ctx.beginPath();
+            ctx.moveTo(a.x + (b.x - a.x) * e0, a.y + (b.y - a.y) * e0);
+            ctx.lineTo(x, y);
+          }, red, Math.max(1, s * 0.13));
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(this.sprite(red), x - s * 0.55, y - s * 0.55, s * 1.1, s * 1.1);
+        }, 0.12, charge);
+        setTimeout(() => this.impact(true), hit * 1000);
+        this.flash('#ff1a3a', { dur: 0.25, alpha: 0.4, delay: hit });
+        this.starburst(b.x, b.y, { r: 1.4, color: red, points: 10, dur: 0.3, delay: hit });
+        for (let i = 0; i < 3; i++) this.shock(b.x, b.y, { r1: 3 + i, color: i === 1 ? '#ffffff' : red, width: 0.05, delay: hit + i * 0.05 });
+        this.speedLines(b.x, b.y, { dur: 0.35, color: 'rgba(255,90,110,0.85)', n: 40, inner: 1.2, delay: hit });
+        if (landed && fl.path.length) this.hidePiece(fl.path[fl.path.length - 1], (land + 0.05) * 1000);
+        this.add(ctx => this.drawPiece(ctx, d.pieceCls, b.x, b.y, s), hit);
+        this.holdVictims((d.victims || []).filter(v => v.sq !== d.to), land * 1000);
+        this.add((ctx, t, k) => {
+          const e = ease.out(k);
+          const x = b.x + (end.x - b.x) * e;
+          const y = b.y + (end.y - b.y) * e;
+          const e0 = Math.max(0, e - 0.4);
+          ctx.globalAlpha = 0.9;
+          this.glowStroke(ctx, () => {
+            ctx.beginPath();
+            ctx.moveTo(b.x + (end.x - b.x) * e0, b.y + (end.y - b.y) * e0);
+            ctx.lineTo(x, y);
+          }, red, Math.max(1, s * 0.3 * (1 - k * 0.5)));
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(t * 20 * (landed ? 1 - k : 1));
+          ctx.globalAlpha = 1;
+          this.drawPiece(ctx, d.pieceCls, 0, 0, s * 0.95);
+          ctx.restore();
+        }, fly, hit);
+        if (crash) {
+          setTimeout(() => {
+            this.impact(true);
+            this.shake('fx-quake', 650);
+          }, land * 1000);
+          this.starburst(crash.x, crash.y, { r: 1.7, color: '#ff8a9a', points: 12, dur: 0.32, delay: land });
+          this.shock(crash.x, crash.y, { r1: 3.2, color: red, width: 0.06, delay: land });
+          this.cracks(crash.x, crash.y, { n: 9, len: 1.8, delay: land });
+          for (const v of d.victims || []) this.shatter(v.sq === d.to ? end : v.sq, v.cls, land, { from: b, force: 1.3, glow: '#ff8a9a' });
+        } else if (fl.off) {
+          this.sparks(end.x, end.y, [red, '#ffffff'], 16, 1, { delay: land - 0.08 });
+        } else if (!landed) {
+          for (const v of d.victims || []) this.shatter(end, v.cls, land, { from: b, force: 1.2, glow: '#ff8a9a' });
+          setTimeout(() => this.punch(), land * 1000);
+        } else {
+          for (let i = 0; i < 10; i++) this.particle({ x: end.x + rand(-0.3, 0.3) * s, y: end.y + s * 0.3, vx: -ux * s * rand(1, 2.5), vy: -uy * s * rand(1, 2.5) - s * 0.4, drag: 3, life: rand(0.5, 0.8), size: rand(0.18, 0.3) * s, size1: 0.5 * s, color: 'rgba(220,200,190,0.6)', shape: 'smoke', add: false, delay: land - 0.05 });
+          this.shock(end.x, end.y, { r1: 1.4, color: red, width: 0.04, delay: land });
+        }
+        break;
+      }
+
+      case 'fusion': {
+        // two warriors mirror each other in the fusion dance and touch fingers: a blinding
+        // flash, a sphere of light and lightning, and the fused piece stands in a golden aura
+        const a = P(d.from);
+        const b = P(d.to);
+        const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        const nx = -Math.sin(ang);
+        const ny = Math.cos(ang);
+        const meet = 0.65;
+        this.vignette('rgba(30,20,0,0.95)', { dur: 2, alpha: 0.5 });
+        this.hidePiece(d.to, (meet + 0.1) * 1000);
+        const dancer = (from, cls, side) => (ctx, t, k) => {
+          const e = ease.inOut(k);
+          const swing = Math.sin(k * Math.PI) * s * 0.6 * side;
+          const x = from.x + (m.x - from.x) * e + nx * swing;
+          const y = from.y + (m.y - from.y) * e + ny * swing - Math.sin(k * Math.PI) * s * 0.3;
+          const img = this.silhouette(cls, '#ffd36b');
+          if (img) {
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = 0.65;
+            ctx.drawImage(img, x - s * 0.65, y - s * 0.65, s * 1.3, s * 1.3);
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 1;
+          }
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(side * Math.sin(k * Math.PI * 2) * 0.4);
+          this.drawPiece(ctx, cls, 0, 0, s);
+          ctx.restore();
+        };
+        this.add(dancer(a, d.fromCls, 1), meet);
+        this.add(dancer(b, d.pieceCls, -1), meet);
+        this.flash('#fff6d0', { dur: 0.45, alpha: 0.5, delay: meet });
+        setTimeout(() => {
+          this.impact(true);
+          this.shake('fx-quake', 650);
+        }, meet * 1000);
+        this.add((ctx, t, k) => {
+          const R = s * (0.3 + 2.6 * ease.expo(k));
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 1 - k;
+          ctx.drawImage(this.sprite('#ffd36b'), m.x - R, m.y - R, R * 2, R * 2);
+          ctx.globalAlpha = (1 - k) * 0.9;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(m.x, m.y, R * 0.35, 0, TAU);
+          ctx.fill();
+        }, 0.65, meet);
+        for (let i = 0; i < 3; i++) this.shock(m.x, m.y, { r1: 3 + i * 1.5, color: i === 1 ? '#7fd0ff' : '#ffd36b', width: 0.06, delay: meet + i * 0.07 });
+        for (let i = 0; i < 10; i++) {
+          const g = rand(0, TAU);
+          const l = s * rand(1.2, 2.6);
+          this.bolt(m.x, m.y, m.x + Math.cos(g) * l, m.y + Math.sin(g) * l, { color: '#7fd0ff', width: 0.035, dur: 0.25, delay: meet + rand(0, 0.6), branches: 1 });
+        }
+        this.sparks(m.x, m.y, ['#ffffff', '#ffd36b', '#7fd0ff'], 50, 1.6, { delay: meet });
+        this.add((ctx, t, k) => {
+          const g = ease.out(clamp01(k / 0.2));
+          ctx.globalAlpha = env(k, 0.05, 0.75);
+          this.spikyAura(ctx, b.x, b.y + s * 0.38, s * 0.58 * g, s * 1.3 * g, t, ['#fff7c2', '#ffd23d', '#ff9a1f']);
+          const img = d.afterCls && this.silhouette(d.afterCls, '#fff3c0');
+          if (img) {
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = (1 - k) * 0.8;
+            ctx.drawImage(img, b.x - s * 0.6, b.y - s * 0.6, s * 1.2, s * 1.2);
+          }
+        }, 1.4, meet + 0.12);
+        break;
+      }
+
+      case 'zoltraak': {
+        // a magic circle blooms under the caster, eight smaller circles open around it and
+        // all eight bolts fire at once; every hit explodes
+        const c = P(d.from);
+        const mint = '#5fe0b8';
+        const fire = 0.55;
+        this.vignette('rgba(0,25,30,0.97)', { dur: 1.9, alpha: 0.6 });
+        this.add((ctx, t, k) => {
+          const sc = ease.back(clamp01(k / 0.25));
+          ctx.globalAlpha = env(k, 0.05, 0.75);
+          this.magicCircle(ctx, c.x, c.y, s * 1.1 * Math.max(0.05, sc), t, mint);
+        }, 1.9);
+        (d.rays || []).forEach((ray, i) => {
+          if (!ray.path.length) return;
+          const first = P(ray.path[0]);
+          const dl = Math.max(1, Math.hypot(first.x - c.x, first.y - c.y));
+          const ux = (first.x - c.x) / dl;
+          const uy = (first.y - c.y) / dl;
+          const end = P(ray.path[ray.path.length - 1]);
+          const o = { x: c.x + ux * s * 0.8, y: c.y + uy * s * 0.8 };
+          this.add((ctx, t, k) => {
+            const sc = ease.back(clamp01(k / 0.3));
+            ctx.save();
+            ctx.translate(o.x, o.y);
+            ctx.rotate(Math.atan2(uy, ux));
+            ctx.scale(0.45, 1);
+            ctx.globalAlpha = env(k, 0.05, 0.7);
+            this.magicCircle(ctx, 0, 0, s * 0.4 * Math.max(0.05, sc), -t * 2, mint, true);
+            ctx.restore();
+          }, 1.15, 0.2 + i * 0.03);
+          this.add((ctx, t, k) => {
+            const e = ease.out(clamp01(k / 0.22));
+            const x = o.x + (end.x - o.x) * e;
+            const y = o.y + (end.y - o.y) * e;
+            ctx.globalAlpha = 1 - clamp01((k - 0.35) / 0.65);
+            this.glowStroke(ctx, () => {
+              ctx.beginPath();
+              ctx.moveTo(o.x, o.y);
+              ctx.lineTo(x, y);
+            }, mint, Math.max(1, s * 0.11 * (1 - k * 0.6)));
+            // sparkles spiral along the bolt
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.fillStyle = '#e8fff8';
+            for (let j = 0; j < 6; j++) {
+              const f = ((j / 6 + t * 3) % 1) * e;
+              const wob = Math.sin(f * 30 + t * 20) * s * 0.12;
+              ctx.beginPath();
+              ctx.arc(o.x + (end.x - o.x) * f - uy * wob, o.y + (end.y - o.y) * f + ux * wob, Math.max(1, s * 0.025), 0, TAU);
+              ctx.fill();
+            }
+          }, 0.6, fire);
+          if (ray.hit) {
+            const h = P(ray.hit);
+            const at = fire + 0.09;
+            this.starburst(h.x, h.y, { r: 1.2, color: mint, points: 10, dur: 0.3, delay: at });
+            this.shock(h.x, h.y, { r1: 2.3, color: '#c8fff0', width: 0.05, delay: at });
+            const vs = (d.victims || []).filter(v => v.sq === ray.hit);
+            this.holdVictims(vs, at * 1000);
+            for (const v of vs) this.shatter(v.sq, v.cls, at, { from: c, force: 1.2, glow: mint });
+          } else {
+            this.sparks(end.x, end.y, [mint, '#ffffff'], 6, 0.5, { delay: fire + 0.12 });
+          }
+        });
+        setTimeout(() => {
+          this.impact(true);
+          this.shake('fx-quake', 600);
+        }, (fire + 0.09) * 1000);
+        this.flash('#c8fff0', { dur: 0.35, alpha: 0.5, delay: fire });
+        break;
+      }
+
+      case 'gates': {
+        // red steam bursts off the piece as the gate opens, then it charges down the line as
+        // a crimson dragon, tearing through everything in its path, and is left steaming
+        const path = (d.path || [d.from, d.to]).map(P);
+        const a = path[0];
+        const end = path[path.length - 1];
+        const crimson = '#ff2a2a';
+        const charge = 0.6;
+        const run = 0.8;
+        const total = Math.max(1, Math.hypot(end.x - a.x, end.y - a.y));
+        const ang = Math.atan2(end.y - a.y, end.x - a.x);
+        this.vignette('rgba(60,0,0,0.98)', { dur: 2.2, alpha: 0.65 });
+        this.hidePiece(d.to, (charge + run * 0.6 + 0.05) * 1000);
+        for (let i = 0; i < 60; i++) this.particle({ x: a.x + rand(-0.45, 0.45) * s, y: a.y + rand(-0.2, 0.45) * s, vy: -s * rand(1.5, 3.5), vx: rand(-0.6, 0.6) * s, drag: 1.2, life: rand(0.6, 1.1), size: rand(0.18, 0.32) * s, size1: 0.7 * s, color: pick(['rgba(255,60,50,0.55)', 'rgba(200,30,40,0.5)', 'rgba(255,140,120,0.45)']), shape: 'smoke', delay: rand(0, charge) });
+        this.add((ctx, t, k) => {
+          const g = ease.out(clamp01(k / 0.4));
+          ctx.globalAlpha = env(k, 0.05, 0.85);
+          this.spikyAura(ctx, a.x, a.y + s * 0.4, s * 0.62 * g, s * 1.45 * g, t, ['#ffd0c0', crimson, '#8a0010']);
+          if (k < 0.9) this.drawPiece(ctx, d.fromCls, a.x + rand(-1, 1) * s * 0.03, a.y, s);
+        }, charge + 0.06);
+        this.cracks(a.x, a.y, { n: 8, len: 1.5, delay: 0.15 });
+        this.shock(a.x, a.y, { r1: 2.6, color: crimson, width: 0.05, delay: 0.15 });
+        setTimeout(() => this.shake('fx-quake', 500), 150);
+        this.add((ctx, t, k) => {
+          const e = ease.in(clamp01(k / 0.6));
+          const hx = a.x + (end.x - a.x) * e;
+          const hy = a.y + (end.y - a.y) * e;
+          const fade = 1 - clamp01((k - 0.6) / 0.4);
+          ctx.globalAlpha = fade;
+          this.glowStroke(ctx, () => {
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(hx, hy);
+          }, crimson, Math.max(1, s * 0.5 * (0.6 + 0.4 * fade)), '#ffe0d0');
+          if (k < 0.62) {
+            this.dragonHead(ctx, hx, hy, ang, s * 1.1, crimson);
+            this.drawPiece(ctx, d.fromCls, hx, hy, s * 0.9);
+          }
+        }, run, charge);
+        for (const v of d.victims || []) {
+          const vp = P(v.sq);
+          const at = charge + run * 0.6 * Math.cbrt(Math.hypot(vp.x - a.x, vp.y - a.y) / total);
+          this.holdVictims([v], at * 1000);
+          this.shatter(v.sq, v.cls, at, { from: a, force: 1.6, glow: '#ffb0a0' });
+          this.starburst(vp.x, vp.y, { r: 1.2, color: crimson, points: 9, dur: 0.25, delay: at });
+          this.shock(vp.x, vp.y, { r1: 1.9, color: '#ffd0c0', width: 0.04, delay: at });
+          setTimeout(() => this.punch(), at * 1000);
+        }
+        const arrive = charge + run * 0.6;
+        setTimeout(() => {
+          this.impact(true);
+          this.shake('fx-quake', 700);
+        }, arrive * 1000);
+        this.flash('#ff3a2a', { dur: 0.35, alpha: 0.5, delay: arrive });
+        for (let i = 0; i < 3; i++) this.shock(end.x, end.y, { r1: 3 + i * 1.3, color: i === 1 ? '#ffffff' : crimson, width: 0.06, delay: arrive + i * 0.06 });
+        this.cracks(end.x, end.y, { n: 12, len: 2.5, delay: arrive });
+        for (const sq of (d.path || []).slice(1)) if (!(d.removed || []).includes(sq)) this.scorch(sq, arrive);
+        for (let i = 0; i < 30; i++) this.particle({ x: end.x + rand(-0.4, 0.4) * s, y: end.y + rand(-0.1, 0.4) * s, vy: -s * rand(0.8, 1.8), life: rand(0.8, 1.4), size: rand(0.15, 0.28) * s, size1: 0.6 * s, color: 'rgba(255,90,80,0.4)', shape: 'smoke', delay: arrive + rand(0, 0.8) });
+        break;
+      }
+
+      case 'diamond': {
+        // light gathers, the broken pieces fly in from all around and fit back together, and
+        // the rebuilt piece lights up with a heart-shaped glow
+        const p = P(d.to);
+        const pink = '#ff7ad9';
+        const cyan = '#7fe8ff';
+        const T = 0.9;
+        this.vignette('rgba(40,0,40,0.95)', { dur: 1.8, alpha: 0.5 });
+        this.hidePiece(d.to, T * 1000);
+        for (let i = 0; i < 40; i++) this.particle({ x: p.x + rand(-2.5, 2.5) * s, y: p.y + rand(-2.5, 2.5) * s, target: p, pull: 3, life: 0.8, size: rand(0.04, 0.07) * s, color: pick([pink, cyan, '#ffffff']), delay: rand(0, 0.5), fadeIn: true });
+        this.assemble(p, d.afterCls, { dur: T, glow: pink });
+        this.flash('#ffd6f4', { dur: 0.35, alpha: 0.5, delay: T });
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = 1 - k;
+          this.glowStroke(ctx, () => this.heartPath(ctx, p.x, p.y, s * (0.5 + 1.7 * ease.out(k))), pink, Math.max(1, s * 0.05 * (1 - k * 0.5)));
+        }, 0.7, T);
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = (1 - k) * 0.8;
+          this.glowStroke(ctx, () => this.heartPath(ctx, p.x, p.y, s * (0.3 + 2.6 * ease.out(k))), cyan, Math.max(1, s * 0.03));
+        }, 0.8, T + 0.08);
+        const hearts = Array.from({ length: 10 }, (_, i) => ({ a: (i / 10) * TAU + rand(-0.2, 0.2), v: rand(1.2, 2.2), r: rand(0.09, 0.15), c: i % 2 ? pink : cyan }));
+        this.add((ctx, t, k) => {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 1 - k;
+          for (const h of hearts) {
+            const d0 = s * h.v * ease.out(k);
+            this.heartPath(ctx, p.x + Math.cos(h.a) * d0, p.y + Math.sin(h.a) * d0 - k * s * 0.3, s * h.r);
+            ctx.fillStyle = h.c;
+            ctx.fill();
+          }
+        }, 0.9, T);
+        this.shock(p.x, p.y, { r1: 2.6, color: pink, width: 0.05, delay: T });
+        this.sparks(p.x, p.y, [pink, cyan, '#ffffff'], 30, 1.2, { delay: T });
+        setTimeout(() => this.punch(), T * 1000);
+        this.add((ctx, t, k) => {
+          const img = this.silhouette(d.afterCls, '#ffe0f6');
+          if (!img) return;
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = (1 - k) * 0.8;
+          ctx.drawImage(img, p.x - s * 0.55, p.y - s * 0.55, s * 1.1, s * 1.1);
+        }, 0.7, T);
+        break;
+      }
+
       case 'rasengan': {
         this.holdVictims(d.victims, 560);
         const p = P(d.to);
@@ -3979,6 +4791,26 @@ export class FxEngine {
 
       case 'tsukuyomi': {
         this.cocoonT0 = this.time;
+        // the moon's light rains down on every enemy piece
+        (d.freezeSq || []).forEach((sq, i) => {
+          const p = P(sq);
+          this.add((ctx, t, k) => {
+            const mx = W / 2;
+            const my = W * 0.32 - s * 0.6;
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = env(k, 0.15, 0.6) * 0.5;
+            const g = ctx.createLinearGradient(mx, my, p.x, p.y);
+            g.addColorStop(0, 'rgba(255,60,80,0)');
+            g.addColorStop(1, 'rgba(255,190,200,0.9)');
+            ctx.strokeStyle = g;
+            ctx.lineWidth = s * 0.16;
+            ctx.beginPath();
+            ctx.moveTo(mx, my);
+            ctx.lineTo(p.x, p.y);
+            ctx.stroke();
+            ctx.drawImage(this.sprite('#ff6a80'), p.x - s * 0.5, p.y - s * 0.5, s, s);
+          }, 1.6, 0.5 + i * 0.025);
+        });
         // God Tree roots creep from the edge of the board to every victim, then wrap them
         (d.freezeSq || []).forEach((sq, i) => {
           const p = P(sq);
