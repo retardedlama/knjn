@@ -2354,67 +2354,50 @@ export class FxEngine {
     }
     switch (key) {
       case 'observe': {
-        // the world goes dark and still; an eye of light opens over the king, a radar sweep
-        // circles the board and every enemy lights up (its aura outline and a lock-on mark)
-        // as the sweep passes it
+        // Observation Haki as the anime draws it: colour drains from the world, a
+        // quiet pulse of sense-waves ripples out from the user, and every enemy
+        // shows up as a glowing aura outline the moment the wave reaches it
         const K = kingP;
-        const SW = 1.25;
-        const a0 = -Math.PI / 2;
+        const SPEED = W * 0.9; // px per second for the sense-wave front
         this.add((ctx, t, k) => {
-          ctx.globalAlpha = env(k, 0.1, 0.72) * 0.45;
-          ctx.fillStyle = '#020814';
+          ctx.globalAlpha = env(k, 0.12, 0.75) * 0.55;
+          ctx.globalCompositeOperation = 'saturation';
+          ctx.fillStyle = '#808080';
           ctx.fillRect(0, 0, W, W);
-        }, 2);
-        this.vignette('rgba(0,8,26,0.98)', { dur: 2, alpha: 0.75 });
-        this.add((ctx, t, k) => {
-          const open = k < 0.18 ? ease.back(k / 0.18) : k > 0.8 ? 1 - ease.in((k - 0.8) / 0.2) : 1;
-          this.eyeGlyph(ctx, K.x, K.y, s * 0.62, Math.max(0.02, open), t, '#7fd6ff');
-        }, 1.9);
-        this.add((ctx, t) => {
-          const ang = a0 + clamp01(t / SW) * TAU;
-          const fade = 1 - clamp01((t - SW) / 0.35);
-          const R = W * 1.5;
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.fillStyle = '#4fb8ff';
-          for (let i = 0; i < 16; i++) {
-            ctx.globalAlpha = fade * 0.2 * (1 - i / 16);
-            ctx.beginPath();
-            ctx.moveTo(K.x, K.y);
-            ctx.arc(K.x, K.y, R, ang - (i + 1) * 0.045, ang - i * 0.045);
-            ctx.closePath();
-            ctx.fill();
-          }
-          ctx.globalAlpha = fade * 0.9;
-          this.glowStroke(ctx, () => {
-            ctx.beginPath();
-            ctx.moveTo(K.x, K.y);
-            ctx.lineTo(K.x + Math.cos(ang) * R, K.y + Math.sin(ang) * R);
-          }, '#8fdcff', Math.max(1, s * 0.022));
-        }, SW + 0.35);
-        for (let i = 0; i < 4; i++) this.shock(K.x, K.y, { r0: 0.4, r1: 10, color: '#9fd6ff', width: 0.018, dur: 1.4, delay: i * 0.32 });
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = env(k, 0.12, 0.75) * 0.35;
+          ctx.fillStyle = '#04101c';
+          ctx.fillRect(0, 0, W, W);
+        }, 2.1);
+        this.vignette('rgba(0,10,24,0.95)', { dur: 2.1, alpha: 0.6 });
+        for (let i = 0; i < 3; i++) {
+          this.add((ctx, t, k) => {
+            const R = t * SPEED;
+            ctx.globalCompositeOperation = 'lighter';
+            for (let j = 0; j < 3; j++) {
+              ctx.globalAlpha = (1 - k) * (0.5 - j * 0.15);
+              ctx.strokeStyle = '#bfe8ff';
+              ctx.lineWidth = Math.max(1, s * (0.035 - j * 0.01));
+              ctx.beginPath();
+              ctx.arc(K.x, K.y, Math.max(0, R - j * s * 0.12), 0, TAU);
+              ctx.stroke();
+            }
+          }, 1.6, i * 0.35);
+        }
         for (const q of (d.board || []).filter(q => q.color !== d.color)) {
           const p = P(q.sq);
-          const a = (((Math.atan2(p.y - K.y, p.x - K.x) - a0) % TAU) + TAU) % TAU;
+          const delay = Math.hypot(p.x - K.x, p.y - K.y) / SPEED;
           this.add((ctx, t, k) => {
+            const img = this.silhouette(q.cls, '#8fe0ff');
+            if (!img) return;
             ctx.globalCompositeOperation = 'lighter';
-            const img = this.silhouette(q.cls, '#6fd2ff');
-            if (img) {
-              const sz = s * (1.05 + 0.3 * (1 - ease.out(clamp01(k / 0.3))));
-              ctx.globalAlpha = (1 - k) * 0.85;
+            const flick = 0.85 + 0.15 * Math.sin(t * 18 + p.x);
+            for (let j = 0; j < 3; j++) {
+              const sz = s * (1.02 + j * 0.09 + 0.05 * Math.sin(t * 6 + j));
+              ctx.globalAlpha = env(k, 0.1, 0.6) * (0.75 - j * 0.22) * flick;
               ctx.drawImage(img, p.x - sz / 2, p.y - sz / 2, sz, sz);
             }
-            const R = s * (0.78 - 0.3 * ease.out(clamp01(k / 0.25)));
-            ctx.globalAlpha = 1 - k;
-            ctx.strokeStyle = '#ff6a5a';
-            ctx.lineWidth = Math.max(1, s * 0.03);
-            ctx.beginPath();
-            for (let j = 0; j < 4; j++) {
-              const b = (j * Math.PI) / 2 + Math.PI / 4;
-              ctx.moveTo(p.x + Math.cos(b - 0.32) * R, p.y + Math.sin(b - 0.32) * R);
-              ctx.arc(p.x, p.y, R, b - 0.32, b + 0.32);
-            }
-            ctx.stroke();
-          }, 1, (a / TAU) * SW);
+          }, 1.5, delay);
         }
         break;
       }
