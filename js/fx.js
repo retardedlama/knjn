@@ -834,182 +834,6 @@ export class FxEngine {
     }, dur);
   }
 
-  // screen rectangle covering a list of squares
-  bounds(squares) {
-    const s = this.s;
-    const ps = squares.map(q => this.pos(q));
-    const x0 = Math.min(...ps.map(p => p.x)) - s / 2;
-    const y0 = Math.min(...ps.map(p => p.y)) - s / 2;
-    return { x: x0, y: y0, w: Math.max(...ps.map(p => p.x)) + s / 2 - x0, h: Math.max(...ps.map(p => p.y)) + s / 2 - y0 };
-  }
-
-  // giant wooden horse on wheels filling a 4x4 block; translucent so pieces show through
-  drawTrojan(ctx, box, door, { alpha = 1, dy = 0, ghost = false, t = 0 } = {}) {
-    const b = this.bounds(box);
-    const S = b.w;
-    const u = (x, y) => [b.x + x * S, b.y + dy + y * b.h];
-    const poly = pts => {
-      ctx.beginPath();
-      pts.forEach(([x, y], i) => {
-        const [px, py] = u(x, y);
-        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
-      });
-      ctx.closePath();
-    };
-    const fillA = ghost ? 0.22 : 0.42;
-    const line = Math.max(1, S * 0.008);
-    const woodFill = (y0, y1) => {
-      const g = ctx.createLinearGradient(0, b.y + dy + y0 * b.h, 0, b.y + dy + y1 * b.h);
-      g.addColorStop(0, '#d39a58');
-      g.addColorStop(1, '#7c4f24');
-      return g;
-    };
-    const part = (pts, y0, y1) => {
-      poly(pts);
-      ctx.globalAlpha = alpha * fillA;
-      ctx.fillStyle = woodFill(y0, y1);
-      ctx.fill();
-      ctx.globalAlpha = alpha * 0.95;
-      ctx.strokeStyle = '#3d250e';
-      ctx.lineWidth = line * 1.6;
-      ctx.stroke();
-    };
-    ctx.save();
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    if (ghost) ctx.setLineDash([S * 0.02, S * 0.012]);
-    // ground shadow
-    ctx.globalAlpha = alpha * 0.22;
-    ctx.fillStyle = '#000';
-    ctx.beginPath();
-    const [sx, sy] = u(0.5, 0.95);
-    ctx.ellipse(sx, sy, S * 0.46, S * 0.035, 0, 0, TAU);
-    ctx.fill();
-    // tail
-    ctx.globalAlpha = alpha * 0.9;
-    ctx.strokeStyle = '#5a3816';
-    ctx.lineWidth = line * 4;
-    ctx.beginPath();
-    ctx.moveTo(...u(0.15, 0.42));
-    ctx.quadraticCurveTo(...u(0.04, 0.46), ...u(0.07, 0.62));
-    ctx.stroke();
-    // legs (back pair darker, behind)
-    for (const [x, back] of [[0.21, 1], [0.6, 1], [0.32, 0], [0.71, 0]]) {
-      part([[x, 0.58], [x + 0.075, 0.58], [x + 0.065, 0.83], [x + 0.01, 0.83]], 0.58, 0.83);
-      if (back) {
-        ctx.globalAlpha = alpha * 0.18;
-        ctx.fillStyle = '#000';
-        poly([[x, 0.58], [x + 0.075, 0.58], [x + 0.065, 0.83], [x + 0.01, 0.83]]);
-        ctx.fill();
-      }
-    }
-    // platform with planks
-    part([[0.06, 0.82], [0.94, 0.82], [0.94, 0.885], [0.06, 0.885]], 0.82, 0.885);
-    ctx.globalAlpha = alpha * 0.55;
-    ctx.strokeStyle = '#3d250e';
-    ctx.lineWidth = line;
-    for (let i = 1; i < 9; i++) {
-      ctx.beginPath();
-      ctx.moveTo(...u(0.06 + i * 0.098, 0.82));
-      ctx.lineTo(...u(0.06 + i * 0.098, 0.885));
-      ctx.stroke();
-    }
-    // wheels with spokes
-    for (const x of [0.16, 0.38, 0.62, 0.84]) {
-      const [cx, cy] = u(x, 0.905);
-      const r = S * 0.05;
-      ctx.globalAlpha = alpha * 0.85;
-      ctx.fillStyle = '#3b2412';
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, TAU);
-      ctx.fill();
-      ctx.strokeStyle = '#d6a160';
-      ctx.lineWidth = line * 1.5;
-      ctx.stroke();
-      ctx.lineWidth = line;
-      for (let k = 0; k < 4; k++) {
-        const a = (k / 4) * Math.PI + t * 0.5;
-        ctx.beginPath();
-        ctx.moveTo(cx - Math.cos(a) * r, cy - Math.sin(a) * r);
-        ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-        ctx.stroke();
-      }
-    }
-    // barrel body with planks and rivets
-    const body = [[0.2, 0.36], [0.74, 0.36], [0.8, 0.41], [0.81, 0.57], [0.74, 0.62], [0.2, 0.62], [0.14, 0.57], [0.13, 0.41]];
-    part(body, 0.36, 0.62);
-    ctx.globalAlpha = alpha * 0.5;
-    ctx.strokeStyle = '#3d250e';
-    ctx.lineWidth = line;
-    for (const y of [0.425, 0.49, 0.555]) {
-      ctx.beginPath();
-      ctx.moveTo(...u(0.135, y));
-      ctx.lineTo(...u(0.805, y));
-      ctx.stroke();
-    }
-    for (let i = 0; i < 4; i++)
-      for (let j = 0; j < 3; j++) {
-        const x = 0.24 + i * 0.15 + (j % 2) * 0.07;
-        ctx.beginPath();
-        ctx.moveTo(...u(x, 0.36 + j * 0.065 + 0.0));
-        ctx.lineTo(...u(x, 0.36 + j * 0.065 + 0.065));
-        ctx.stroke();
-      }
-    ctx.fillStyle = '#e8c38a';
-    ctx.globalAlpha = alpha * 0.8;
-    for (let i = 0; i < 6; i++) {
-      const [rx, ry] = u(0.2 + i * 0.11, 0.39);
-      ctx.beginPath();
-      ctx.arc(rx, ry, S * 0.006, 0, TAU);
-      ctx.fill();
-    }
-    // neck and head
-    part([[0.63, 0.42], [0.72, 0.13], [0.85, 0.15], [0.81, 0.46]], 0.13, 0.46);
-    part([[0.71, 0.16], [0.76, 0.07], [0.775, 0.015], [0.81, 0.06], [0.93, 0.115], [0.975, 0.18], [0.955, 0.225], [0.86, 0.205], [0.83, 0.235], [0.74, 0.21]], 0.02, 0.24);
-    // mane
-    ctx.globalAlpha = alpha * 0.9;
-    ctx.strokeStyle = '#4a2c10';
-    ctx.lineWidth = line * 2.2;
-    ctx.beginPath();
-    for (let i = 0; i <= 8; i++) {
-      const k = i / 8;
-      const [mx, my] = u(0.72 - k * 0.09 + (i % 2 ? -0.025 : 0), 0.12 + k * 0.3);
-      i ? ctx.lineTo(mx, my) : ctx.moveTo(mx, my);
-    }
-    ctx.stroke();
-    // eye and nostril
-    ctx.fillStyle = '#1d1006';
-    const [ex, ey] = u(0.85, 0.105);
-    ctx.beginPath();
-    ctx.arc(ex, ey, S * 0.011, 0, TAU);
-    ctx.fill();
-    const [nx, ny] = u(0.955, 0.19);
-    ctx.beginPath();
-    ctx.arc(nx, ny, S * 0.006, 0, TAU);
-    ctx.fill();
-    // the door: a hatch on the door square, pulsing gold
-    if (door) {
-      const d = this.pos(door);
-      const s = this.s;
-      const pulse = 0.5 + 0.5 * Math.sin(t * 4);
-      ctx.setLineDash([]);
-      ctx.globalAlpha = alpha * 0.35;
-      ctx.fillStyle = '#1d1006';
-      ctx.fillRect(d.x - s * 0.36, d.y + dy - s * 0.36, s * 0.72, s * 0.72);
-      ctx.globalAlpha = alpha * (0.6 + pulse * 0.4);
-      ctx.strokeStyle = '#ffcf6a';
-      ctx.lineWidth = Math.max(1.5, s * 0.045);
-      ctx.strokeRect(d.x - s * 0.36, d.y + dy - s * 0.36, s * 0.72, s * 0.72);
-      ctx.fillStyle = '#ffcf6a';
-      for (const hy of [-0.22, 0.22]) {
-        ctx.beginPath();
-        ctx.arc(d.x - s * 0.36, d.y + dy + hy * s, s * 0.04, 0, TAU);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-
   // ---------------------------------------------------------------- persistent states
 
   drawPersistent(ctx, dt) {
@@ -1137,20 +961,6 @@ export class FxEngine {
         }, '#8a5cff', Math.max(1, s * 0.03), '#d9ccff');
       }
       ctx.restore();
-    }
-    for (const tr of st.trojans || []) {
-      any = true;
-      // rolls in from beyond the enemy's edge of the board
-      let dy = 0;
-      const intro = this.trojanIntro && this.trojanIntro.sq === tr.sq ? this.trojanIntro : null;
-      if (intro) {
-        const k = clamp01((t - intro.t0) / 0.9);
-        const b = this.bounds(tr.box);
-        const fromTop = b.y + b.h / 2 < this.w / 2;
-        dy = (fromTop ? -1 : 1) * (1 - ease.out(k)) * (b.h + s);
-        if (k >= 1) this.trojanIntro = null;
-      }
-      this.drawTrojan(ctx, tr.box, tr.sq, { dy, t });
     }
     if (st.preview) {
       any = true;
@@ -1445,7 +1255,6 @@ export class FxEngine {
         ctx.fill();
       }
     }
-    if (pv.trojan) this.drawTrojan(ctx, pv.trojan.box, pv.trojan.sq, { ghost: true, alpha: 0.8 + 0.2 * pulse, t });
     for (const f of pv.freeze || []) this.drawFreeze(ctx, f.kind || 'ice', this.pos(f.sq), t, f.sq);
     for (const f of pv.shields || []) this.drawShield(ctx, f.kind || 'haki', this.pos(f.sq), t, 0);
     for (const sq of [...(pv.converted || []), ...(pv.transformed || []), ...(pv.marks || [])]) {
@@ -2423,63 +2232,6 @@ export class FxEngine {
         });
         this.shake('fx-quake', 900);
         setTimeout(() => this.shake('fx-quake', 600), 700);
-        break;
-      }
-
-      case 'trojan': {
-        const p = P(d.to);
-        this.trojanIntro = { sq: d.to, t0: this.time };
-        const b = this.bounds(d.area);
-        setTimeout(() => {
-          // it lands: dust rolls out from under the wheels
-          for (let i = 0; i < 26; i++) this.particle({ x: b.x + rand(0.05, 0.95) * b.w, y: b.y + b.h * 0.9, vx: rand(-1.5, 1.5) * s, vy: -rand(0.2, 1) * s, drag: 2, life: rand(0.8, 1.3), size: rand(0.25, 0.45) * s, size1: 0.7 * s, color: pick(['rgba(170,140,100,0.55)', 'rgba(140,115,85,0.5)']), shape: 'smoke', add: false });
-          this.shock(b.x + b.w / 2, b.y + b.h * 0.9, { r1: 3, color: '#e0b070', width: 0.03 });
-          this.shake('fx-quake', 500);
-        }, 850);
-        this.shock(p.x, p.y, { r1: 1.2, color: '#ffcf6a', width: 0.03, delay: 1 });
-        break;
-      }
-
-      case 'trojan-burst': {
-        const p = P(d.to);
-        const b = this.bounds(d.box);
-        this.impact(true);
-        this.flash('#ffe2a8', { dur: 0.5, alpha: 0.6 });
-        // the horse cracks apart
-        this.add((ctx, t, k) => {
-          ctx.save();
-          ctx.translate(rand(-1, 1) * s * 0.06 * (1 - k), 0);
-          this.drawTrojan(ctx, d.box, null, { alpha: 1 - k, t });
-          ctx.restore();
-        }, 0.45);
-        const plank = [[-1, -0.25], [1, -0.25], [1, 0.25], [-1, 0.25]];
-        for (let i = 0; i < 46; i++) {
-          const a = rand(0, TAU);
-          const v = rand(2, 8) * s;
-          this.particle({ x: b.x + rand(0.15, 0.85) * b.w, y: b.y + rand(0.1, 0.85) * b.h, vx: Math.cos(a) * v, vy: Math.sin(a) * v - s * 2, ay: s * 9, drag: 1.2, life: rand(0.8, 1.4), size: rand(0.1, 0.22) * s, color: pick(['#8a5a2b', '#b07a3f', '#5a3a1a', '#c98f4f']), shape: 'shard', add: false, vr: rand(-14, 14), pts: plank, edge: '#3d250e' });
-        }
-        for (let i = 0; i < 18; i++) this.particle({ x: p.x, y: p.y, vx: rand(-2.5, 2.5) * s, vy: rand(-2.5, 1) * s, drag: 2, life: rand(0.9, 1.4), size: rand(0.3, 0.5) * s, size1: 0.9 * s, color: pick(['rgba(150,130,110,0.55)', 'rgba(110,95,80,0.5)']), shape: 'smoke', add: false, delay: 0.05 });
-        // 5x5 blast outline
-        this.add((ctx, t, k) => {
-          const R = s * 2.5 * ease.expo(clamp01(k / 0.3));
-          ctx.globalAlpha = 1 - k;
-          this.glowStroke(ctx, () => {
-            ctx.beginPath();
-            ctx.rect(p.x - R, p.y - R, R * 2, R * 2);
-          }, '#ffb347', Math.max(1, s * 0.04));
-        }, 0.7);
-        this.starburst(p.x, p.y, { r: 1.4, color: '#ffb347', points: 12, dur: 0.35 });
-        (d.removed || []).forEach((sq, i) => {
-          const q = P(sq);
-          this.starburst(q.x, q.y, { r: 0.55, color: '#ff8a3d', points: 8, dur: 0.25, delay: 0.1 + i * 0.04 });
-          this.sparks(q.x, q.y, ['#ffb347', '#ffffff'], 10, 0.9, { delay: 0.1 + i * 0.04 });
-        });
-        (d.spawned || []).forEach((sq, i) => {
-          const q = P(sq);
-          this.shock(q.x, q.y, { r1: 0.8, color: '#ffffff', width: 0.03, delay: 0.25 + i * 0.05, dur: 0.35 });
-          this.starburst(q.x, q.y, { r: 0.4, color: '#ffe6a0', points: 6, dur: 0.22, delay: 0.25 + i * 0.05 });
-        });
-        this.shake('fx-quake', 800);
         break;
       }
 

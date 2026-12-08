@@ -8,7 +8,7 @@ import { progress, MASTERY_LABELS } from './progress.js';
 import { sound } from './sound.js';
 import { CLASSES, CLASS_ORDER, classifyMove, glyphIcon, boardGlyph } from './classify.js';
 import { explainLabel } from './reasons.js';
-import { POWERS, POWER, SERIES, TIERS, targets as rawTargets, usable as powerUsable, trojanBox, applyPower, swapTurn, restrictedMoves, resolveDelayed, legalUcis, aroundSquares } from './powers.js';
+import { POWERS, POWER, SERIES, TIERS, targets as powerTargets, usable as powerUsable, applyPower, swapTurn, restrictedMoves, resolveDelayed, legalUcis, aroundSquares } from './powers.js';
 import { FxEngine } from './fx.js';
 
 const $ = id => document.getElementById(id);
@@ -232,7 +232,6 @@ function syncBoard() {
       if (!dests.has(m.from)) dests.set(m.from, []);
       dests.get(m.from).push(m.to);
     }
-  if (S.mode === 'illegal' && S.ill && S.ill.trojans) for (const t of S.ill.trojans) dests.delete(t.sq);
   cg.set({
     fen,
     orientation: S.orientation,
@@ -1495,25 +1494,7 @@ function quizPanel() {
 
 // ---------------------------------------------------------------- illegal mode
 
-const ILL_MAX_ENERGY = 30;
-// your own-piece picks never include the Trojan Horse (it's wooden: it can't move or be changed)
-const powerTargets = (key, fen, color, picks = []) => {
-  const list = rawTargets(key, fen, color, picks);
-  const G = S.ill;
-  const step = POWER[key].steps[picks.length];
-  if (!G || !G.trojans || !G.trojans.length || !['own', 'swap'].includes(step)) return list;
-  return list.filter(sq => !G.trojans.some(t => t.sq === sq));
-};
-// drop horses whose door square no longer holds your knight (rewound, sliced, swapped away…)
-function illPrune() {
-  const G = S.ill;
-  if (!G || !G.trojans.length) return;
-  const c = new Chess(illFen());
-  G.trojans = G.trojans.filter(t => {
-    const p = c.get(t.sq);
-    return p && p.type === 'n' && p.color === G.c;
-  });
-}
+const ILL_MAX_ENERGY = 20;
 const CAPTURE_ENERGY = { p: 1, n: 2, b: 2, r: 3, q: 4 };
 const illFen = () => fenAt(S.moves.length);
 let fxEngine = null;
@@ -1540,7 +1521,6 @@ const getFx = () =>
         converted: r.converted || [],
         transformed: r.transformed || [],
         marks: [r.mark && r.mark.sq, r.burn && r.burn.sq, r.command, r.temp && r.temp.sq].filter(Boolean),
-        trojan: r.trojan ? { sq: r.trojan.sq, box: trojanBox(r.trojan.sq, G.c) } : null,
       };
     }
     return {
@@ -1555,7 +1535,6 @@ const getFx = () =>
       marks: G.marks.map(f => f.sq),
       temps: G.temps.map(f => f.sq),
       banished: G.banished,
-      trojans: G.trojans.map(t => ({ sq: t.sq, box: trojanBox(t.sq, G.c) })),
       preview,
     };
   }));
@@ -1582,7 +1561,7 @@ function illStart() {
     color, c: color[0], level: S.illSetup.level, energy: 3, used: {}, cd: {}, over: null, result: null,
     thinking: false, target: null, timeStop: 0, last: null, startPly: S.ply, vision: null,
     frozen: [], shields: [], globalShield: 0, aura: 0, command: null, blind: 0,
-    burning: [], bombs: [], marks: [], temps: [], banished: [], trojans: [],
+    burning: [], bombs: [], marks: [], temps: [], banished: [],
   };
   S.orientation = color;
   progress.set('illLevel', S.illSetup.level);
@@ -1599,7 +1578,6 @@ function illRemap(moved = [], removed = [], converted = []) {
   G.shields = fix(G.shields);
   G.burning = fix(G.burning);
   G.marks = fix(G.marks);
-  G.trojans = fix(G.trojans);
   G.temps = fix(G.temps);
 }
 
@@ -1672,17 +1650,14 @@ function illEngineTurn() {
       G.thinking = false;
       const m = moveFromUci(fen, best);
       let triggered = null;
-      let trojanHit = null;
       if (m) {
         if (G.marks.some(x => x.sq === m.from)) triggered = m.to;
-        const hit = capturedSquare(m)[0];
-        if (hit && G.trojans.some(t => t.sq === hit)) trojanHit = { sq: hit, box: trojanBox(hit, G.c) };
         S.moves = S.moves.concat(m);
         S.ply = S.moves.length;
         playMoveSound(m);
         illRemap([[m.from, m.to], ...castleRookMove(m)], capturedSquare(m));
       }
-      illAfterEngine(triggered, trojanHit);
+      illAfterEngine(triggered);
       illCheckOver();
       render();
     }, Math.max(0, 450 - (Date.now() - started)));
@@ -1698,7 +1673,7 @@ function illEngineTurn() {
 }
 
 // After each Stockfish move: timers tick, cooldowns recover, delayed effects land.
-function illAfterEngine(triggered, trojanHit) {
+function illAfterEngine(triggered) {
   const G = S.ill;
   const tick = list => list.map(e => ({ ...e, turns: e.turns - 1 })).filter(e => e.turns > 0);
   const land = (kind, data) => {
@@ -1716,12 +1691,6 @@ function illAfterEngine(triggered, trojanHit) {
       sound.capture();
       G.last = { key: 'killerqueen', text: `the bomb on ${triggered} exploded` };
     }
-  }
-  if (trojanHit) {
-    const res = land('trojan', { sq: trojanHit.sq });
-    getFx().power('trojan-burst', { to: trojanHit.sq, box: trojanHit.box, removed: res.removed, spawned: res.spawned });
-    sound.capture();
-    G.last = { key: 'trojan', text: `Stockfish took the bait! ${res.removed.length} enemy pawn${res.removed.length === 1 ? '' : 's'} destroyed, ${res.spawned.length} of your pawns burst out` };
   }
   G.frozen = tick(G.frozen);
   G.shields = tick(G.shields);
@@ -1777,7 +1746,6 @@ function illAfterEngine(triggered, trojanHit) {
     }
   }
   G.banished = keepBanished;
-  illPrune();
 }
 
 function illCheckOver() {
@@ -1916,7 +1884,7 @@ function renderAimBar() {
   const ask = {
     own: 'Tap one of your pieces', dest: 'Tap where it goes', swap: 'Tap the piece to swap with', pull: 'Tap the enemy piece to drag',
     enemy: 'Tap an enemy piece', adjacent: 'Tap the square for the clone', beam: 'Tap the enemy piece to fire at', rank: 'Tap a square on the rank to slash',
-    square: 'Tap the centre of the area', ray: 'Tap a square in the direction to fire', gate: 'Tap an empty square on their back two ranks for the door',
+    square: 'Tap the centre of the area', ray: 'Tap a square in the direction to fire',
   }[step];
   let info;
   if (ask) info = ask;
@@ -1983,8 +1951,6 @@ function illResolve(key, picks) {
   if (r.mark) G.marks.push(r.mark);
   if (r.temp) G.temps.push(r.temp);
   if (r.banish) G.banished.push(r.banish);
-  if (r.trojan) G.trojans.push(r.trojan);
-  illPrune();
   G.last = { key, text: r.text };
   if (r.observe) illObserve();
   getFx().power(key, fxData);
@@ -2075,7 +2041,7 @@ function illegalPanel() {
     return (
       card(
         'Illegal chess',
-        `<p>Chess where the rules are more of a suggestion. Every move charges your <b>energy</b> (+1 per move, more for captures: pawn +1, knight/bishop +2, rook +3, queen +4), up to 30⚡. Spend it on ${POWERS.length - 1} anime-inspired powers and one troll move. Each power has rules: a range, which pieces it can affect, a cooldown, and sometimes a limit per game.</p>
+        `<p>Chess where the rules are more of a suggestion. Every move charges your <b>energy</b> (+1 per move, more for captures: pawn +1, knight/bishop +2, rook +3, queen +4), up to 20⚡. Spend it on ${POWERS.length} anime-inspired powers. Each power has rules: a range, which pieces it can affect, a cooldown, and sometimes a limit per game.</p>
         <p class="small">Tap a power to aim it: the board shows a preview of exactly what will happen, then press <b>Activate</b>. Stockfish plays normal chess. Kings can never be removed.</p>
         <p class="small"><b>Stockfish level</b> <span class="muted">${LEVELS[lv - 1].label}</span></p>
         <div class="levels" data-ill-levels>${LEVELS.map((_, i) => `<button data-v="${i + 1}" class="${i + 1 === lv ? 'active' : ''}">${i + 1}</button>`).join('')}</div>
@@ -2109,7 +2075,6 @@ function illegalPanel() {
   if (G.banished.length) effects.push(`<span class="eff burn">Kamui ×${G.banished.length} · ${maxT(G.banished)}t</span>`);
   if (G.bombs.length) effects.push(`<span class="eff bomb">Spirit Bomb · ${maxT(G.bombs)}t</span>`);
   if (G.blind > 0) effects.push(`<span class="eff flare">Stockfish blinded</span>`);
-  for (const t of G.trojans) effects.push(`<span class="eff troll">Trojan Horse · door ${t.sq}</span>`);
   if (G.vision) effects.push(`<span class="eff silver">Future: green = your best move, red = Stockfish's reply</span>`);
   const last = G.last && G.last.text ? `<div class="feedback warn small"><b>${esc(POWER[G.last.key].name)}</b>: ${esc(G.last.text)}.</div>` : '';
   const energy = `<div class="energy"><span>Energy</span><div class="energy-bar">${Array.from({ length: ILL_MAX_ENERGY }, (_, i) => `<i class="${i < G.energy ? 'on' : ''}"></i>`).join('')}</div><b>${G.energy}⚡</b></div>`;
