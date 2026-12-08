@@ -32,10 +32,11 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
   };
 }
 
-// Sandevistan (Edgerunners): the afterimage trail runs through the spectrum, one colour
-// per overclocked step. No greens: the board turns green, so the trail uses the colours
-// that stand out against it: amber, orange, red, magenta, violet, blue
-export const SANDY_COLORS = ['#ffb000', '#ff6a00', '#f0203a', '#e0209a', '#9b3dff', '#2f6dff'];
+// Sandevistan (Edgerunners): an echo's colour depends on how long ago it was left, as in
+// the show: the newest echoes behind the runner are green, and older ones shift through
+// cyan, blue, purple, magenta, red and orange to yellow at the far end of the trail
+export const SANDY_COLORS = ['#3dff7f', '#1fd8ff', '#3a68ff', '#9442ff', '#ff2fb4', '#ff2b3d', '#ff8c1a', '#ffd51a'];
+const sandyColor = age => SANDY_COLORS[Math.min(Math.max(0, age), SANDY_COLORS.length - 1)];
 
 export class FxEngine {
   constructor(wrap, board, orientation, state) {
@@ -789,8 +790,7 @@ export class FxEngine {
   sandyStep(step) {
     step.t0 = this.time;
     const B = this.pos(step.to);
-    const color = SANDY_COLORS[step.idx % SANDY_COLORS.length];
-    this.sparks(B.x, B.y, [color], 6, 0.5);
+    this.sparks(B.x, B.y, [sandyColor(0)], 6, 0.5);
     this.wake();
   }
 
@@ -800,13 +800,13 @@ export class FxEngine {
     const s = this.s;
     const A = this.pos(step.from);
     const B = this.pos(step.to);
-    const n = Math.max(4, Math.round((Math.hypot(B.x - A.x, B.y - A.y) / s) * 4));
+    // two distinct copies per square travelled, so the frames read as separate afterimages
+    const n = Math.max(2, Math.round((Math.hypot(B.x - A.x, B.y - A.y) / s) * 2));
     return Array.from({ length: n }, (_, i) => ({ x: A.x + (B.x - A.x) * (i / n), y: A.y + (B.y - A.y) * (i / n), f: i / n }));
   }
 
-  drawFrame(ctx, step, x, y, alpha) {
+  drawFrame(ctx, step, x, y, alpha, color) {
     const s = this.s;
-    const color = SANDY_COLORS[step.idx % SANDY_COLORS.length];
     const img = this.silhouette(step.cls, color);
     ctx.globalAlpha = alpha * 0.25;
     ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.55, y - s * 0.55, s * 1.1, s * 1.1);
@@ -817,12 +817,12 @@ export class FxEngine {
 
   // while the Sandevistan lasts every frame stays solid; a new step's frames appear one
   // after another as the piece dashes through
-  drawStepFrames(ctx, step, t) {
-    const age = step.t0 == null ? 1 : (t - step.t0) / 0.22;
+  drawStepFrames(ctx, step, t, color) {
+    const grown = step.t0 == null ? 1 : (t - step.t0) / 0.22;
     ctx.save();
     for (const fr of this.stepFrames(step)) {
-      if (fr.f > age) break;
-      this.drawFrame(ctx, step, fr.x, fr.y, 1);
+      if (fr.f > grown) break;
+      this.drawFrame(ctx, step, fr.x, fr.y, 1, color);
     }
     ctx.restore();
   }
@@ -831,7 +831,10 @@ export class FxEngine {
   // catching up to the piece
   fadeTrail(trail) {
     const frames = [];
-    for (const step of trail) for (const fr of this.stepFrames(step)) frames.push({ step, ...fr });
+    trail.forEach((step, i) => {
+      const color = sandyColor(trail.length - 1 - i);
+      for (const fr of this.stepFrames(step)) frames.push({ step, color, ...fr });
+    });
     const total = frames.length;
     if (!total) return;
     const dur = Math.min(1.6, 0.3 + total * 0.035);
@@ -839,7 +842,7 @@ export class FxEngine {
       const cut = k * (total + 2);
       for (let j = 0; j < total; j++) {
         const a = clamp01(j - cut + 1);
-        if (a > 0) this.drawFrame(ctx, frames[j].step, frames[j].x, frames[j].y, a);
+        if (a > 0) this.drawFrame(ctx, frames[j].step, frames[j].x, frames[j].y, a, frames[j].color);
       }
     }, dur);
   }
@@ -1123,14 +1126,15 @@ export class FxEngine {
       }
       ctx.restore();
     }
-    for (const step of st.sandyTrail || []) {
+    const trail = st.sandyTrail || [];
+    trail.forEach((step, i) => {
       any = true;
-      this.drawStepFrames(ctx, step, t);
-    }
+      this.drawStepFrames(ctx, step, t, sandyColor(trail.length - 1 - i));
+    });
     if (st.sandy) {
       any = true;
       const { x, y } = this.pos(st.sandy);
-      const color = SANDY_COLORS[(st.sandyIdx || 0) % SANDY_COLORS.length];
+      const color = sandyColor(0);
       ctx.save();
       ctx.globalAlpha = 0.35 + 0.1 * Math.sin(t * 9);
       ctx.drawImage(this.sprite(color, 'soft'), x - s * 0.7, y - s * 0.7, s * 1.4, s * 1.4);

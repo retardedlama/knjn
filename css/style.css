@@ -468,8 +468,8 @@ details[open] > summary::before { content: "▾ "; }
 .energy-bar i.on { background: linear-gradient(180deg, #ffe066, #f5a518); box-shadow: 0 0 6px rgba(245, 197, 24, 0.6); }
 .board-wrap.fx-timestop #board { filter: grayscale(1) sepia(0.35) contrast(1.05); transition: filter 0.4s; }
 /* Sandevistan: the world slows down and turns green; the trail colours are drawn on the canvas */
-.board-wrap.fx-sandy #board { filter: grayscale(1) brightness(0.92) contrast(1.1); transition: filter 0.4s; }
-.board-wrap.fx-sandy::after { content: ''; position: absolute; inset: 0; z-index: 5; pointer-events: none; background: #1f9c55; mix-blend-mode: multiply; opacity: 0.6; border-radius: 2px; }
+.board-wrap.fx-sandy #board { filter: grayscale(1) brightness(0.72) contrast(1.15); transition: filter 0.4s; }
+.board-wrap.fx-sandy::after { content: ''; position: absolute; inset: 0; z-index: 5; pointer-events: none; background: #2f8a5c; mix-blend-mode: multiply; opacity: 0.55; border-radius: 2px; }
 #board piece.fx-ghost { pointer-events: none; z-index: 3; will-change: opacity, transform; }
 .board-wrap.fx-shake { animation: shake 0.45s; }
 /* anime impact frames: one inverted high-contrast frame, then a stark B&W frame */
