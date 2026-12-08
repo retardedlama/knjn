@@ -60,8 +60,6 @@ export const POWERS = [
     desc: 'See the future: shows the best move for you right now and the reply Stockfish is planning.', rules: ['Info only', 'Lasts until you move'] },
   { key: 'flashstep', tier: 1, name: 'Flash Step', series: 'bleach', cost: 3, cd: 3, steps: ['dest'],
     desc: 'Your king dashes up to 3 squares in a straight line to an empty square.', rules: ['King only', 'Range 3', 'No captures', 'Can’t land in check'] },
-  { key: 'ora', tier: 1, name: 'Ora Ora Rush', series: 'jojo', cost: 4, cd: 2, steps: ['own'],
-    desc: 'A barrage of punches knocks every enemy pawn, knight and bishop next to your piece one square back.', rules: ['Pawns & minor pieces', 'Pawns knocked off the board are destroyed'] },
   { key: 'speech', tier: 1, name: 'Cursed Speech', series: 'jjk', cost: 4, cd: 3, steps: ['enemy'],
     desc: '“Don’t move.” Freezes one enemy piece.', rules: ['Queen 2 turns', 'Everything else 3 turns'] },
   { key: 'teleport', tier: 1, name: 'Instant Transmission', series: 'db', cost: 4, cd: 2, steps: ['own', 'dest'],
@@ -71,8 +69,6 @@ export const POWERS = [
   { key: 'hand', tier: 1, name: 'The Hand', series: 'jojo', cost: 5, cd: 3, steps: ['own', 'pull'],
     desc: 'Erase the space between: drag the first enemy piece in a line right next to your piece.', rules: ['Range 4', 'Pawns & minor pieces'] },
   // ---------- tier 2 · strong
-  { key: 'rocket', tier: 2, name: 'Gum-Gum Rocket', series: 'op', cost: 6, cd: 3, steps: ['own', 'dest'],
-    desc: 'Stretch and launch a pawn, knight or bishop in a straight line, flying over everything.', rules: ['Range 3', 'Only smashes pawns & minor pieces', 'Pawns can’t promote'] },
   { key: 'rewind', tier: 2, name: 'Bites the Dust', series: 'jojo', cost: 6, cd: 4, uses: 2, free: true, steps: [],
     desc: 'Rewind time one round: your last move and Stockfish’s reply never happened.', rules: ['Clears active effects'] },
   { key: 'blackflash', tier: 2, name: 'Black Flash', series: 'jjk', cost: 6, cd: 3, steps: ['enemy'],
@@ -174,32 +170,6 @@ function rayFrom(sq, dx, dy, max = 8) {
     x += dx;
     y += dy;
   }
-  return out;
-}
-
-function pushes(chess, from, color) {
-  const out = [];
-  for (const e of around(from)) {
-    if (!isEnemy(chess, e, color, LIGHT)) continue;
-    const dest = sqAt(fx(e) * 2 - fx(from), ry(e) * 2 - ry(from));
-    const piece = at(chess, e);
-    if (!dest || (piece.type === 'p' && !pawnOk(dest))) {
-      if (piece.type === 'p') out.push({ from: e, to: null, piece });
-    } else if (!at(chess, dest)) out.push({ from: e, to: dest, piece });
-  }
-  return out;
-}
-
-function flights(chess, from, color) {
-  const out = [];
-  const piece = at(chess, from);
-  for (const [dx, dy] of DIRS8)
-    for (const s of rayFrom(from, dx, dy, 3)) {
-      const q = at(chess, s);
-      if (q && (q.color === color || !LIGHT.includes(q.type))) continue;
-      if (piece.type === 'p' && !pawnOk(s)) continue;
-      out.push(s);
-    }
   return out;
 }
 
@@ -423,8 +393,6 @@ function rawTargets(key, fen, color, picks = []) {
         return !exposed(c.fen(), color);
       });
     }
-    case 'ora':
-      return own.filter(s => pushes(chess, s, color).length);
     case 'speech':
     case 'amaterasu':
     case 'kamui':
@@ -439,9 +407,6 @@ function rawTargets(key, fen, color, picks = []) {
     case 'hand':
       if (step === 'own') return own.filter(s => pulls(chess, s, color).length);
       return pulls(chess, picks[0], color).map(p => p.target);
-    case 'rocket':
-      if (step === 'own') return ownType(LIGHT).filter(s => flights(chess, s, color).length);
-      return flights(chess, picks[0], color);
     case 'blackflash':
       return enemy(LIGHT).filter(s => touching(chess, s, color));
     case 'geass': {
@@ -578,22 +543,6 @@ export function applyPower(key, fen, color, picks = [], opts = {}) {
       Object.assign(r, { from: k, to: picks[0], moved: [[k, picks[0]]], area: [picks[0]], text: `the king flash-stepped to ${picks[0]}` });
       break;
     }
-    case 'ora': {
-      r.from = picks[0];
-      const list = pushes(chess, r.from, color);
-      for (const p of list) chess.remove(p.from);
-      for (const p of list) {
-        if (p.to) {
-          chess.put(p.piece, p.to);
-          r.moved.push([p.from, p.to]);
-        } else r.removed.push(p.from);
-      }
-      r.area = around(r.from);
-      r.hits = list.map(p => p.to || p.from);
-      const off = list.filter(p => !p.to).length;
-      r.text = `${list.length} piece${list.length === 1 ? '' : 's'} punched back${off ? `, ${off} knocked off the board` : ''}`;
-      break;
-    }
     case 'speech': {
       r.to = picks[0];
       const t = chess.get(r.to).type;
@@ -603,8 +552,7 @@ export function applyPower(key, fen, color, picks = [], opts = {}) {
       r.text = `the ${NAME[t]} on ${r.to} can’t move for ${turns} turn${turns === 1 ? '' : 's'}`;
       break;
     }
-    case 'teleport':
-    case 'rocket': {
+    case 'teleport': {
       [r.from, r.to] = picks;
       const q = chess.get(r.from);
       const victim = chess.get(r.to);
@@ -616,7 +564,7 @@ export function applyPower(key, fen, color, picks = [], opts = {}) {
       chess.put(q, r.to);
       r.moved.push([r.from, r.to]);
       r.area = [r.to];
-      r.text = key === 'teleport' ? `the ${NAME[q.type]} teleported to ${r.to}` : `the ${NAME[q.type]} flew to ${r.to}${victim ? ` and smashed the ${NAME[victim.type]}` : ''}`;
+      r.text = `the ${NAME[q.type]} teleported to ${r.to}`;
       break;
     }
     case 'boogie': {
