@@ -32,6 +32,10 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
   };
 }
 
+// Sandevistan (Edgerunners): the afterimage trail runs through a neon spectrum,
+// one colour per overclocked move: green, yellow, orange, red, magenta, violet, cyan
+export const SANDY_COLORS = ['#00ff9c', '#fcee0a', '#ff8a00', '#ff003c', '#ff2bd6', '#8a2eff', '#00f0ff'];
+
 export class FxEngine {
   constructor(wrap, board, orientation, state) {
     this.wrap = wrap;
@@ -441,7 +445,7 @@ export class FxEngine {
     return pts;
   }
 
-  // lightning; style 'dark' = black core with crimson halo (Black Flash / Haki)
+  // lightning; style 'dark' = black core with crimson halo (Black Flash)
   bolt(x1, y1, x2, y2, { color = '#7fd0ff', width = 0.05, dur = 0.45, delay = 0, rough = 0.2, branches = 2, style = 'light' } = {}) {
     const s = this.s;
     let pts;
@@ -693,11 +697,119 @@ export class FxEngine {
     ctx.restore();
   }
 
+  // one tomoe (comma) at the origin; its tail sweeps toward +x
+  tomoe(ctx, r) {
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(r * 0.86, -r * 0.5);
+    ctx.quadraticCurveTo(r * 3, 0, r * 2.57, r * 2.14);
+    ctx.quadraticCurveTo(r * 1.86, r * 0.71, r * 0.14, r * 0.93);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // keep a stand-in of each destroyed piece on its square until the hit lands,
+  // so slow wind-ups (beams, fists) don't strike an empty square
+  holdVictims(list, ms) {
+    const s = this.s;
+    for (const v of list || []) {
+      const p = this.pos(v.sq);
+      const el = document.createElement('piece');
+      el.className = v.cls + ' fx-ghost';
+      el.style.transform = `translate(${p.x - s / 2}px, ${p.y - s / 2}px)`;
+      this.board.appendChild(el);
+      setTimeout(() => el.remove(), ms);
+    }
+  }
+
+  // the board's own piece artwork, so effects can draw tinted copies of real pieces
+  pieceImg(cls) {
+    if (!this.pieceImgs) this.pieceImgs = new Map();
+    if (this.pieceImgs.has(cls)) return this.pieceImgs.get(cls);
+    const entry = { img: null };
+    this.pieceImgs.set(cls, entry);
+    const el = document.createElement('piece');
+    el.className = cls;
+    el.style.visibility = 'hidden';
+    this.board.appendChild(el);
+    const bg = getComputedStyle(el).backgroundImage;
+    el.remove();
+    const m = /url\(["']?(.*?)["']?\)$/.exec(bg || '');
+    if (m) {
+      const img = new Image();
+      img.onload = () => {
+        entry.img = img;
+        this.wake();
+      };
+      img.src = m[1];
+    }
+    return entry;
+  }
+
+  // a solid-colour silhouette of a piece, cached per colour and size
+  silhouette(cls, color) {
+    const e = this.pieceImg(cls);
+    if (!e.img) return null;
+    const px = Math.max(8, Math.round(this.s * this.dpr));
+    const key = `${cls}|${color}|${px}`;
+    if (!this.silhouettes) this.silhouettes = new Map();
+    let c = this.silhouettes.get(key);
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = c.height = px;
+      const g = c.getContext('2d');
+      g.drawImage(e.img, 0, 0, px, px);
+      g.globalCompositeOperation = 'source-in';
+      g.fillStyle = color;
+      g.fillRect(0, 0, px, px);
+      this.silhouettes.set(key, c);
+    }
+    return c;
+  }
+
+  // Sandevistan afterimages: a trail of solid neon copies of the piece, one colour per move
+  afterimages(from, to, cls, index = 0) {
+    const A = this.pos(from);
+    const B = this.pos(to);
+    const s = this.s;
+    const color = SANDY_COLORS[index % SANDY_COLORS.length];
+    const dist = Math.hypot(B.x - A.x, B.y - A.y) / s;
+    const n = Math.max(3, Math.min(7, Math.round(dist * 2.2)));
+    this.pieceImg(cls);
+    for (let i = 0; i < n; i++) {
+      const f = i / n;
+      const x = A.x + (B.x - A.x) * f;
+      const y = A.y + (B.y - A.y) * f;
+      // older copies (near the start) fade first
+      this.add((ctx, t, k) => {
+        const img = this.silhouette(cls, color);
+        if (!img) return;
+        const a = (1 - k) * (0.35 + 0.55 * f);
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = a * 0.3;
+        ctx.drawImage(this.sprite(color), x - s * 0.55, y - s * 0.55, s * 1.1, s * 1.1);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = a;
+        ctx.drawImage(img, x - s / 2, y - s / 2, s, s);
+      }, 0.7 + f * 0.6);
+    }
+    this.add((ctx, t, k) => {
+      ctx.globalAlpha = 1 - k;
+      this.glowStroke(ctx, () => {
+        ctx.beginPath();
+        ctx.moveTo(A.x, A.y);
+        ctx.lineTo(B.x, B.y);
+      }, color, Math.max(1, s * 0.03));
+    }, 0.5);
+    this.sparks(B.x, B.y, [color, '#ffffff'], 10, 0.7);
+  }
+
   // ---------------------------------------------------------------- detailed drawings
 
   clock(x, y, { dur = 1.4, r = 2.2, speed = -12, color = '#ffe0a0' } = {}) {
     const s = this.s;
-    const romans = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
     this.add((ctx, t, k) => {
       const R = r * s * (0.9 + 0.1 * ease.out(clamp01(k / 0.3)));
       ctx.translate(x, y);
@@ -711,13 +823,24 @@ export class FxEngine {
       ring(R * 0.82, s * 0.015);
       ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = color;
-      ctx.font = `600 ${Math.round(s * 0.22)}px Georgia, serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      romans.forEach((n, i) => {
+      // hour markers: long bars, with a diamond at twelve
+      for (let i = 0; i < 12; i++) {
         const a = (i / 12) * TAU - Math.PI / 2;
-        ctx.fillText(n, Math.cos(a) * R * 0.91, Math.sin(a) * R * 0.91);
-      });
+        ctx.save();
+        ctx.rotate(a);
+        if (i === 0) {
+          ctx.beginPath();
+          ctx.moveTo(R * 0.96, 0);
+          ctx.lineTo(R * 0.91, -s * 0.06);
+          ctx.lineTo(R * 0.86, 0);
+          ctx.lineTo(R * 0.91, s * 0.06);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillRect(R * 0.86, -s * 0.02, R * (i % 3 ? 0.07 : 0.1), s * 0.04);
+        }
+        ctx.restore();
+      }
       ctx.strokeStyle = color;
       for (let i = 0; i < 60; i++) {
         const a = (i / 60) * TAU;
@@ -849,7 +972,7 @@ export class FxEngine {
     }
     for (const f of st.shields || []) {
       any = true;
-      this.drawShield(ctx, f.kind || 'haki', this.pos(f.sq), t, dt);
+      this.drawShield(ctx, f.kind || 'susanoo', this.pos(f.sq), t, dt);
     }
     if (st.globalShield) {
       any = true;
@@ -959,6 +1082,43 @@ export class FxEngine {
             ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
           }
         }, '#8a5cff', Math.max(1, s * 0.03), '#d9ccff');
+      }
+      ctx.restore();
+    }
+    if (st.sandy) {
+      any = true;
+      const { x, y } = this.pos(st.sandy);
+      const color = SANDY_COLORS[(st.sandyIdx || 0) % SANDY_COLORS.length];
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.45 + 0.15 * Math.sin(t * 9);
+      ctx.drawImage(this.sprite(color), x - s * 0.8, y - s * 0.8, s * 1.6, s * 1.6);
+      const img = st.sandyCls && this.silhouette(st.sandyCls, color);
+      if (img) {
+        // a jittering copy, as if the piece is already a step ahead of time
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 0.45;
+        const j = s * 0.06;
+        ctx.drawImage(img, x - s / 2 + Math.sin(t * 23) * j, y - s / 2 + Math.cos(t * 17) * j * 0.5, s, s);
+      }
+      ctx.restore();
+      if (Math.random() < dt * 18) this.particle({ x: x + rand(-0.4, 0.4) * s, y: y + rand(-0.4, 0.4) * s, vx: rand(-0.3, 0.3) * s, vy: -rand(0.2, 0.6) * s, life: 0.5, size: 0.05 * s, color });
+    }
+    for (const sq of st.exhausted || []) {
+      any = true;
+      const { x, y } = this.pos(sq);
+      ctx.save();
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(x - s / 2, y - s / 2, s, s);
+      // spent: three dim sparks circle slowly above the piece
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 3; i++) {
+        const a = t * 2.2 + (i / 3) * TAU;
+        const px = x + Math.cos(a) * s * 0.26;
+        const py = y - s * 0.34 + Math.sin(a) * s * 0.08;
+        ctx.globalAlpha = 0.5 + 0.4 * Math.sin(a);
+        ctx.drawImage(this.sprite('#bfe3ff'), px - s * 0.09, py - s * 0.09, s * 0.18, s * 0.18);
       }
       ctx.restore();
     }
@@ -1125,19 +1285,67 @@ export class FxEngine {
         break;
       }
       case 'dream': {
-        // Infinite Tsukuyomi: red rippling dream rings
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.strokeStyle = '#ff2e4a';
-        ctx.lineWidth = Math.max(1, s * 0.02);
-        for (let i = 0; i < 3; i++) {
-          const ph = (t * 0.5 + i / 3 + seed / 100) % 1;
-          ctx.globalAlpha = (1 - ph) * 0.85;
+        // Infinite Tsukuyomi: the piece is wrapped in a God Tree cocoon
+        const g = this.cocoonT0 ? clamp01((t - this.cocoonT0 - 0.7) / 0.6) : 1;
+        if (g <= 0) break;
+        const sc = ease.back(g) * (1 + 0.015 * Math.sin(t * 2 + seed));
+        const rx = s * 0.33 * sc;
+        const ryy = s * 0.46 * sc;
+        const shape = () => {
           ctx.beginPath();
-          ctx.arc(x, y, s * (0.12 + ph * 0.36), 0, TAU);
+          ctx.moveTo(x, y - ryy);
+          ctx.bezierCurveTo(x + rx * 1.25, y - ryy * 0.75, x + rx * 1.2, y + ryy * 0.8, x, y + ryy);
+          ctx.bezierCurveTo(x - rx * 1.2, y + ryy * 0.8, x - rx * 1.25, y - ryy * 0.75, x, y - ryy);
+          ctx.closePath();
+        };
+        // the root it hangs from
+        ctx.strokeStyle = 'rgba(92,78,64,0.95)';
+        ctx.lineWidth = Math.max(1.5, s * 0.06);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x, y - ryy * 0.9);
+        ctx.quadraticCurveTo(x + s * 0.12, y - s * 0.55, x + s * 0.04 * Math.sin(seed), y - s * 0.62);
+        ctx.stroke();
+        shape();
+        const grd = ctx.createLinearGradient(x - rx, y - ryy, x + rx, y + ryy);
+        grd.addColorStop(0, 'rgba(250,246,236,0.78)');
+        grd.addColorStop(0.6, 'rgba(222,212,192,0.74)');
+        grd.addColorStop(1, 'rgba(176,164,142,0.8)');
+        ctx.fillStyle = grd;
+        ctx.fill();
+        ctx.save();
+        shape();
+        ctx.clip();
+        // silk fibres wrapping round it
+        ctx.strokeStyle = 'rgba(120,104,84,0.35)';
+        ctx.lineWidth = Math.max(0.6, s * 0.01);
+        for (let i = 0; i < 9; i++) {
+          const yy = y - ryy + (i + 0.5) * (ryy * 2 / 9);
+          ctx.beginPath();
+          ctx.moveTo(x - rx * 1.3, yy + s * 0.06);
+          ctx.quadraticCurveTo(x, yy - s * 0.07, x + rx * 1.3, yy + s * 0.04);
           ctx.stroke();
         }
-        ctx.globalAlpha = 0.25;
-        ctx.drawImage(this.sprite('#ff1030'), x - s * 0.6, y - s * 0.6, s * 1.2, s * 1.2);
+        // two thick roots binding it diagonally
+        for (const [dy0, dy1] of [[-0.25, 0.1], [0.12, 0.42]]) {
+          ctx.strokeStyle = 'rgba(96,80,64,0.9)';
+          ctx.lineWidth = Math.max(1.5, s * 0.07);
+          ctx.beginPath();
+          ctx.moveTo(x - rx * 1.3, y + dy0 * s);
+          ctx.quadraticCurveTo(x, y + (dy0 + dy1) * 0.5 * s - s * 0.08, x + rx * 1.3, y + dy1 * s);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(170,150,120,0.6)';
+          ctx.lineWidth = Math.max(0.6, s * 0.018);
+          ctx.stroke();
+        }
+        ctx.restore();
+        shape();
+        ctx.strokeStyle = 'rgba(110,96,78,0.9)';
+        ctx.lineWidth = Math.max(1, s * 0.022);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.12 + 0.06 * Math.sin(t * 1.5 + seed);
+        ctx.drawImage(this.sprite('#ff2040'), x - s * 0.55, y - s * 0.55, s * 1.1, s * 1.1);
         break;
       }
     }
@@ -1154,29 +1362,10 @@ export class FxEngine {
         ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
       }
     };
-    if (kind === 'susanoo') {
-      if (dt && Math.random() < dt * 14) this.particle({ x: x + rand(-0.4, 0.4) * s, y: y + s * 0.35, vy: -s * rand(1, 1.8), life: rand(0.4, 0.7), size: rand(0.06, 0.1) * s, size1: 0.02 * s, color: pick(['#a66bff', '#c99bff']), shape: 'flame' });
-      ctx.globalAlpha = 0.55 + 0.25 * Math.sin(t * 4);
-      this.glowStroke(ctx, () => hex(s * 0.5), '#9a5cff', Math.max(1, s * 0.025), '#e3d0ff');
-    } else {
-      // Armament Haki: black hardened plating with a gold glint running round it
-      ctx.globalAlpha = 0.5;
-      hex(s * 0.48);
-      ctx.fillStyle = 'rgba(10,8,14,0.55)';
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = '#141018';
-      ctx.lineWidth = Math.max(1.5, s * 0.06);
-      hex(s * 0.48);
-      ctx.stroke();
-      const a = (t * 1.6) % TAU;
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = '#ffd25a';
-      ctx.lineWidth = Math.max(1, s * 0.03);
-      ctx.beginPath();
-      ctx.arc(x, y, s * 0.48, a, a + 0.9);
-      ctx.stroke();
-    }
+    // Susanoo: a violet spectral hexagon with ghostly flames
+    if (dt && Math.random() < dt * 14) this.particle({ x: x + rand(-0.4, 0.4) * s, y: y + s * 0.35, vy: -s * rand(1, 1.8), life: rand(0.4, 0.7), size: rand(0.06, 0.1) * s, size1: 0.02 * s, color: pick(['#a66bff', '#c99bff']), shape: 'flame' });
+    ctx.globalAlpha = 0.55 + 0.25 * Math.sin(t * 4);
+    this.glowStroke(ctx, () => hex(s * 0.5), '#9a5cff', Math.max(1, s * 0.025), '#e3d0ff');
     ctx.restore();
   }
 
@@ -1256,7 +1445,7 @@ export class FxEngine {
       }
     }
     for (const f of pv.freeze || []) this.drawFreeze(ctx, f.kind || 'ice', this.pos(f.sq), t, f.sq);
-    for (const f of pv.shields || []) this.drawShield(ctx, f.kind || 'haki', this.pos(f.sq), t, 0);
+    for (const f of pv.shields || []) this.drawShield(ctx, f.kind || 'susanoo', this.pos(f.sq), t, 0);
     for (const sq of [...(pv.converted || []), ...(pv.transformed || []), ...(pv.marks || [])]) {
       const { x, y } = this.pos(sq);
       ctx.strokeStyle = pv.color;
@@ -1302,29 +1491,6 @@ export class FxEngine {
         }
         this.shock(b.x, b.y, { r1: 1.2, color: '#ffffff', width: 0.03, dur: 0.35 });
         this.sparks(b.x, b.y, ['#ffffff', '#cfe0ff'], 8, 0.6, { dir: ang, spread: 0.6 });
-        break;
-      }
-
-      case 'haki': {
-        const p = P(d.to);
-        for (let i = 0; i < 6; i++) {
-          const a = rand(0, TAU);
-          this.bolt(p.x, p.y, p.x + Math.cos(a) * s * 0.85, p.y + Math.sin(a) * s * 0.85, { style: 'dark', width: 0.04, dur: 0.4, delay: i * 0.04, branches: 1 });
-        }
-        this.add((ctx, t, k) => {
-          ctx.beginPath();
-          ctx.rect(p.x - s / 2, p.y - s / 2, s, s);
-          ctx.clip();
-          ctx.globalCompositeOperation = 'lighter';
-          const gx = p.x - s + k * s * 2;
-          const g = ctx.createLinearGradient(gx - s * 0.25, p.y - s, gx + s * 0.25, p.y + s);
-          g.addColorStop(0, 'rgba(255,255,255,0)');
-          g.addColorStop(0.5, 'rgba(255,225,150,0.75)');
-          g.addColorStop(1, 'rgba(255,255,255,0)');
-          ctx.fillStyle = g;
-          ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
-        }, 0.6, 0.25);
-        this.starburst(p.x + s * 0.3, p.y - s * 0.3, { r: 0.35, color: '#ffd25a', points: 4, dur: 0.45, delay: 0.5, rot: 0 });
         break;
       }
 
@@ -1474,6 +1640,8 @@ export class FxEngine {
           for (let i = 10; i >= 0; i--) ctx.lineTo((L * i) / 10, s * (0.08 + i * 0.006) + Math.sin(i + t * 40) * wob);
           ctx.closePath();
           ctx.fill();
+          // the fist at the end of the stretched arm, like Ora Ora's
+          this.fist(ctx, L + s * 0.22, 0, s * 0.55, 0, '#f3c19a');
           ctx.globalCompositeOperation = 'lighter';
           ctx.globalAlpha = 0.6 * ext;
           ctx.strokeStyle = '#ffffff';
@@ -1624,21 +1792,86 @@ export class FxEngine {
       }
 
       case 'kamehameha': {
+        this.holdVictims(d.victims, 860);
         const a = P(d.from);
         const b = P(d.to);
-        this.orb(a.x, a.y, { r: 0.32, color: '#3fa8ff', dur: 1.2, grow: 0.5, crackle: '#cfeaff' });
+        // charge between the hands
+        this.orb(a.x, a.y, { r: 0.34, color: '#3fa8ff', dur: 1.1, grow: 0.5, crackle: '#cfeaff' });
         for (let i = 0; i < 40; i++) {
           const an = rand(0, TAU);
           this.particle({ x: a.x + Math.cos(an) * s * 1.6, y: a.y + Math.sin(an) * s * 1.6, target: a, pull: 4.5, life: 0.55, size: rand(0.04, 0.07) * s, color: pick(['#9fd6ff', '#ffffff']), delay: rand(0, 0.3) });
         }
-        this.beam(a.x, a.y, b.x, b.y, { colors: ['#1f6bff', '#5fb6ff', '#ffffff'], width: 0.8, dur: 0.9, delay: 0.55 });
+        // a curving beam (bent like the anime's guided Kamehameha)
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const nx = -(b.y - a.y) / (len || 1);
+        const ny = (b.x - a.x) / (len || 1);
+        const c = { x: (a.x + b.x) / 2 + nx * len * 0.38 * side, y: (a.y + b.y) / 2 + ny * len * 0.38 * side };
+        const at = u => ({ x: (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * c.x + u * u * b.x, y: (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * c.y + u * u * b.y });
+        const N = 48;
+        const pts = Array.from({ length: N + 1 }, (_, i) => at(i / N));
+        this.add((ctx, t, k) => {
+          const g = ease.out(clamp01(k / 0.28));
+          const fade = k < 0.62 ? 1 : 1 - (k - 0.62) / 0.38;
+          const n = Math.max(2, Math.round(N * g));
+          const pulse = 1 + Math.sin(t * 60) * 0.05;
+          const path = () => {
+            ctx.beginPath();
+            for (let i = 0; i <= n; i++) (i ? ctx.lineTo : ctx.moveTo).call(ctx, pts[i].x, pts[i].y);
+          };
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          for (const [w, col, al] of [[1.15, '#1f5bff', 0.22], [0.8, '#2f7dff', 0.5], [0.55, '#6fbcff', 0.85], [0.3, '#d8f0ff', 1], [0.14, '#ffffff', 1]]) {
+            ctx.globalAlpha = al * fade;
+            ctx.strokeStyle = col;
+            ctx.lineWidth = s * w * pulse * (k < 0.62 ? 1 : 0.4 + fade * 0.6);
+            path();
+            ctx.stroke();
+          }
+          // spiralling energy ribbons around the beam
+          ctx.lineWidth = Math.max(1, s * 0.035);
+          for (const ph of [0, Math.PI]) {
+            ctx.globalAlpha = 0.8 * fade;
+            ctx.strokeStyle = '#e6f6ff';
+            ctx.beginPath();
+            for (let i = 0; i <= n; i++) {
+              const p0 = pts[Math.max(0, i - 1)];
+              const p1 = pts[Math.min(N, i + 1)];
+              const tl = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
+              const off = Math.sin(i * 0.55 - t * 26 + ph) * s * 0.42;
+              const px = pts[i].x - ((p1.y - p0.y) / tl) * off;
+              const py = pts[i].y + ((p1.x - p0.x) / tl) * off;
+              i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+            }
+            ctx.stroke();
+          }
+          // the round head of the wave
+          const hd = pts[n];
+          const R = s * 0.62 * pulse * fade;
+          ctx.globalAlpha = fade;
+          ctx.drawImage(this.sprite('#4fa8ff'), hd.x - R * 2.2, hd.y - R * 2.2, R * 4.4, R * 4.4);
+          const hg = ctx.createRadialGradient(hd.x, hd.y, 0, hd.x, hd.y, R);
+          hg.addColorStop(0, '#ffffff');
+          hg.addColorStop(0.6, '#bfe4ff');
+          hg.addColorStop(1, 'rgba(80,160,255,0)');
+          ctx.fillStyle = hg;
+          ctx.beginPath();
+          ctx.arc(hd.x, hd.y, R, 0, TAU);
+          ctx.fill();
+        }, 1.05, 0.55);
+        for (let i = 0; i < 26; i++) {
+          const u = Math.random();
+          const p = at(u);
+          this.particle({ x: p.x, y: p.y, vx: rand(-2, 2) * s, vy: rand(-2, 2) * s, drag: 3, life: rand(0.3, 0.6), size: rand(0.05, 0.09) * s, color: pick(['#9fd6ff', '#ffffff']), shape: 'spark', delay: 0.55 + 0.3 * u });
+        }
         setTimeout(() => {
           this.impact(true);
-          this.starburst(b.x, b.y, { r: 1.4, color: '#5fb6ff', points: 12, dur: 0.35 });
-          this.shock(b.x, b.y, { r1: 2.6, color: '#8fd0ff', width: 0.06 });
-          this.sparks(b.x, b.y, ['#ffffff', '#5fb6ff', '#1f6bff'], 30, 1.5);
+          this.starburst(b.x, b.y, { r: 1.5, color: '#5fb6ff', points: 12, dur: 0.38 });
+          this.shock(b.x, b.y, { r1: 2.8, color: '#8fd0ff', width: 0.06 });
+          this.sparks(b.x, b.y, ['#ffffff', '#5fb6ff', '#1f6bff'], 32, 1.5);
           this.shake();
-        }, 720);
+        }, 860);
         break;
       }
 
@@ -2235,7 +2468,211 @@ export class FxEngine {
         break;
       }
 
+      case 'sandevistan': {
+        const p = P(d.to);
+        if (d.pieceCls) this.pieceImg(d.pieceCls);
+        this.flash('#2a7bff', { dur: 0.4, alpha: 0.4 });
+        // glitch: RGB slices tear across the board for a moment
+        const bars = Array.from({ length: 10 }, () => ({ y: rand(0, W), h: rand(0.04, 0.16) * s, o: rand(-0.4, 0.4) * s, c: pick(SANDY_COLORS) }));
+        this.add((ctx, t, k) => {
+          if (Math.floor(t * 30) % 2) return;
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = (1 - k) * 0.5;
+          for (const bar of bars) {
+            ctx.fillStyle = bar.c;
+            ctx.fillRect(bar.o * (1 - k), bar.y, W, bar.h);
+          }
+        }, 0.55);
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = env(k, 0.1, 0.6) * 0.18;
+          ctx.fillStyle = '#000';
+          for (let y = 0; y < W; y += 4) ctx.fillRect(0, y, W, 1.5);
+        }, 0.9);
+        for (let i = 0; i < 3; i++) this.shock(p.x, p.y, { r1: 2 + i, color: SANDY_COLORS[i * 2], width: 0.03, delay: i * 0.08 });
+        this.sparks(p.x, p.y, SANDY_COLORS, 26, 1);
+        break;
+      }
+
+      case 'rasengan': {
+        this.holdVictims(d.victims, 560);
+        const p = P(d.to);
+        // a spinning sphere of chakra grinds into the target
+        this.add((ctx, t, k) => {
+          const R = s * 0.42 * ease.back(clamp01(k / 0.35)) * (k > 0.8 ? 1 - (k - 0.8) / 0.2 : 1);
+          if (R <= 1) return;
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(this.sprite('#4fb6ff'), p.x - R * 2.6, p.y - R * 2.6, R * 5.2, R * 5.2);
+          const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
+          g.addColorStop(0, '#ffffff');
+          g.addColorStop(0.5, '#a8e0ff');
+          g.addColorStop(1, 'rgba(60,150,255,0.15)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, R, 0, TAU);
+          ctx.fill();
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(t * 28);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(1, R * 0.08);
+          for (let i = 0; i < 5; i++) {
+            ctx.rotate(TAU / 5);
+            ctx.beginPath();
+            ctx.arc(R * 0.3, 0, R * 0.62, -1.2, 0.9);
+            ctx.stroke();
+          }
+          ctx.restore();
+          if (Math.random() < 0.7) {
+            const a = rand(0, TAU);
+            this.particle({ x: p.x + Math.cos(a) * R, y: p.y + Math.sin(a) * R, vx: -Math.sin(a) * s * 4, vy: Math.cos(a) * s * 4, drag: 4, life: 0.3, size: 0.05 * s, color: pick(['#ffffff', '#9fd6ff']), shape: 'spark' });
+          }
+        }, 0.75);
+        setTimeout(() => {
+          this.impact(true);
+          this.starburst(p.x, p.y, { r: 1.3, color: '#7fc4ff', points: 12, dur: 0.32 });
+          this.shock(p.x, p.y, { r1: 2.4, color: '#bfe6ff', width: 0.05 });
+          this.shock(p.x, p.y, { r1: 1.4, color: '#ffffff', width: 0.03, delay: 0.06 });
+          this.sparks(p.x, p.y, ['#ffffff', '#7fc4ff', '#3d8bff'], 30, 1.4);
+          (d.moved || []).forEach(([, to]) => {
+            const q = P(to);
+            this.shock(q.x, q.y, { r1: 0.9, color: '#9fd6ff', width: 0.025 });
+          });
+          this.shake();
+        }, 560);
+        break;
+      }
+
+      case 'thunderclap': {
+        const a = P(d.from);
+        const b = P(d.to);
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        this.shock(a.x, a.y, { r1: 1.1, color: '#ffd23d', width: 0.03 });
+        this.add((ctx, t, k) => {
+          ctx.globalAlpha = k < 0.3 ? 1 : 1 - (k - 0.3) / 0.7;
+          this.glowStroke(ctx, () => {
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+          }, '#ffd23d', Math.max(1, s * 0.09 * (1 - k * 0.7)));
+        }, 0.5, 0.12);
+        for (let i = 0; i < 3; i++) this.bolt(a.x, a.y, b.x, b.y, { color: '#ffe14d', width: 0.04, dur: 0.45, delay: 0.12 + i * 0.05, rough: 0.16, branches: 3 });
+        this.speedLines(b.x, b.y, { dur: 0.35, color: 'rgba(255,240,170,0.8)', n: 40, inner: 1, delay: 0.12 });
+        setTimeout(() => {
+          this.impact(true);
+          this.flash('#fff3b0', { dur: 0.3, alpha: 0.45 });
+          this.slash(b.x, b.y, { len: 2.4, ang: ang + Math.PI / 2, bend: 0.12, color: '#ffd23d', width: 0.12, dur: 0.35 });
+          this.sparks(b.x, b.y, ['#ffe14d', '#ffffff'], 22, 1.3, { dir: ang, spread: 0.9 });
+          this.shake();
+        }, 170);
+        break;
+      }
+
+      case 'shinra': {
+        const p = kingP;
+        this.impact(true);
+        this.flash('#ffffff', { dur: 0.5, alpha: 0.75 });
+        this.add((ctx, t, k) => {
+          // a bubble of pure force expands from the king
+          const R = s * 2.6 * ease.expo(clamp01(k / 0.4));
+          ctx.globalAlpha = (1 - k) * 0.6;
+          const g = ctx.createRadialGradient(p.x, p.y, R * 0.6, p.x, p.y, Math.max(1, R));
+          g.addColorStop(0, 'rgba(255,255,255,0)');
+          g.addColorStop(0.85, 'rgba(255,236,210,0.35)');
+          g.addColorStop(1, 'rgba(255,255,255,0.9)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(1, R), 0, TAU);
+          ctx.fill();
+        }, 0.8);
+        for (let i = 0; i < 4; i++) this.shock(p.x, p.y, { r0: 0.4, r1: 4 + i * 2.5, color: i % 2 ? '#ffd9b0' : '#ffffff', width: 0.05 - i * 0.008, delay: i * 0.07, dur: 0.7 });
+        for (let i = 0; i < 40; i++) {
+          const a = rand(0, TAU);
+          this.particle({ x: p.x + Math.cos(a) * s * 0.6, y: p.y + Math.sin(a) * s * 0.6, vx: Math.cos(a) * s * rand(6, 11), vy: Math.sin(a) * s * rand(6, 11), drag: 2.5, life: rand(0.5, 0.9), size: rand(0.06, 0.13) * s, color: pick(['#8a7462', '#6e5a4b', '#c9b49a']), shape: 'rock', add: false, vr: rand(-10, 10), pts: [[-1, -0.4], [-0.2, -1], [0.9, -0.5], [1, 0.5], [-0.3, 0.9]] });
+        }
+        (d.moved || []).forEach(([from, to]) => {
+          const q = P(to);
+          const f = P(from);
+          this.sparks(q.x, q.y, ['#ffffff', '#ffd9b0'], 6, 0.6, { dir: Math.atan2(q.y - f.y, q.x - f.x), spread: 0.5 });
+        });
+        this.shake('fx-quake', 800);
+        break;
+      }
+
+      case 'jajanken': {
+        this.holdVictims(d.victims, 820);
+        const a = P(d.from);
+        const b = P(d.to);
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        // "First comes rock…": aura gathers into the fist
+        for (let i = 0; i < 50; i++) {
+          const an = rand(0, TAU);
+          const R = s * rand(1.2, 2.4);
+          this.particle({ x: a.x + Math.cos(an) * R, y: a.y + Math.sin(an) * R, target: a, pull: 4, life: 0.6, size: rand(0.04, 0.08) * s, color: pick(['#ffe14d', '#ffd25a', '#ffffff']), delay: rand(0, 0.35) });
+        }
+        this.add((ctx, t, k) => {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = env(k, 0.2, 0.8);
+          const R = s * (0.5 + k * 0.4);
+          ctx.drawImage(this.sprite('#ffd25a'), a.x - R, a.y - R, R * 2, R * 2);
+        }, 0.65);
+        // ROCK! a giant golden fist
+        this.add((ctx, t, k) => {
+          const e = ease.expo(clamp01(k / 0.45));
+          const x = a.x + (b.x - a.x) * e;
+          const y = a.y + (b.y - a.y) * e;
+          ctx.globalAlpha = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(this.sprite('#ffd25a'), x - s * 1.1, y - s * 1.1, s * 2.2, s * 2.2);
+          ctx.globalCompositeOperation = 'source-over';
+          this.fist(ctx, x, y, s * 0.95, ang, '#ffd25a');
+        }, 0.5, 0.6);
+        this.speedLines(b.x, b.y, { dur: 0.4, color: 'rgba(255,230,150,0.85)', n: 44, inner: 1.1, delay: 0.6 });
+        setTimeout(() => {
+          this.impact(true);
+          this.starburst(b.x, b.y, { r: 1.6, color: '#ffd25a', points: 12, dur: 0.38 });
+          this.shock(b.x, b.y, { r1: 2.8, color: '#ffe48a', width: 0.06 });
+          this.sparks(b.x, b.y, ['#ffe14d', '#ffffff', '#ffb01f'], 34, 1.6);
+          this.shake('fx-quake', 700);
+        }, 820);
+        break;
+      }
+
       case 'tsukuyomi': {
+        this.cocoonT0 = this.time;
+        // God Tree roots creep from the edge of the board to every victim, then wrap them
+        (d.freezeSq || []).forEach((sq, i) => {
+          const p = P(sq);
+          const edges = [[p.x, -s * 0.3], [p.x, W + s * 0.3], [-s * 0.3, p.y], [W + s * 0.3, p.y]];
+          const [ex, ey] = edges.sort((m, n) => Math.hypot(m[0] - p.x, m[1] - p.y) - Math.hypot(n[0] - p.x, n[1] - p.y))[0];
+          const cx = (ex + p.x) / 2 + rand(-1, 1) * s;
+          const cy = (ey + p.y) / 2 + rand(-1, 1) * s;
+          this.add((ctx, t, k) => {
+            const g = ease.out(clamp01(k / 0.45));
+            const fade = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
+            const N = 20;
+            const n = Math.max(1, Math.round(N * g));
+            ctx.globalAlpha = fade;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            const path = () => {
+              ctx.beginPath();
+              for (let j = 0; j <= n; j++) {
+                const u = j / N;
+                const qx = (1 - u) * (1 - u) * ex + 2 * (1 - u) * u * cx + u * u * p.x;
+                const qy = (1 - u) * (1 - u) * ey + 2 * (1 - u) * u * cy + u * u * p.y;
+                j ? ctx.lineTo(qx, qy) : ctx.moveTo(qx, qy);
+              }
+            };
+            ctx.strokeStyle = '#4e4033';
+            ctx.lineWidth = s * 0.12;
+            path();
+            ctx.stroke();
+            ctx.strokeStyle = '#8a7660';
+            ctx.lineWidth = s * 0.04;
+            path();
+            ctx.stroke();
+          }, 2, 0.15 + i * 0.03);
+        });
         this.add((ctx, t, k) => {
           const a = env(k, 0.2, 0.8);
           ctx.globalAlpha = a * 0.55;
@@ -2244,7 +2681,7 @@ export class FxEngine {
           const mx = W / 2;
           const my = W * 0.32 - ease.out(clamp01(k / 0.5)) * s * 0.6;
           const R = W * 0.26;
-          ctx.globalAlpha = a;
+          ctx.globalAlpha = a * 0.94;
           ctx.globalCompositeOperation = 'lighter';
           ctx.drawImage(this.sprite('#ff1030'), mx - R * 1.9, my - R * 1.9, R * 3.8, R * 3.8);
           ctx.globalCompositeOperation = 'source-over';
@@ -2255,25 +2692,33 @@ export class FxEngine {
           ctx.beginPath();
           ctx.arc(mx, my, R, 0, TAU);
           ctx.fill();
+          // Rinne Sharingan: ripple rings and nine tomoe, three on each of the inner rings
           ctx.strokeStyle = 'rgba(40,0,6,0.85)';
-          ctx.lineWidth = Math.max(1, s * 0.04);
-          for (let i = 1; i <= 4; i++) {
+          ctx.lineWidth = Math.max(1, s * 0.035);
+          for (const rr of [0.16, 0.38, 0.6, 0.82]) {
             ctx.beginPath();
-            ctx.arc(mx, my, (R * i) / 5, 0, TAU);
+            ctx.arc(mx, my, R * rr, 0, TAU);
             ctx.stroke();
           }
           ctx.fillStyle = 'rgba(30,0,4,0.95)';
-          for (let ring = 2; ring <= 4; ring++)
+          ctx.beginPath();
+          ctx.arc(mx, my, R * 0.07, 0, TAU);
+          ctx.fill();
+          [0.38, 0.6, 0.82].forEach((rr, ring) => {
             for (let j = 0; j < 3; j++) {
-              const ang = (j / 3) * TAU + ring * 0.7 + t * 0.8;
-              ctx.beginPath();
-              ctx.arc(mx + Math.cos(ang) * ((R * ring) / 5), my + Math.sin(ang) * ((R * ring) / 5), s * 0.08, 0, TAU);
-              ctx.fill();
+              ctx.save();
+              ctx.translate(mx, my);
+              ctx.rotate((j / 3) * TAU + ring * (Math.PI / 3) + t * 0.6);
+              ctx.translate(0, -R * rr);
+              this.tomoe(ctx, R * 0.05);
+              ctx.restore();
             }
+          });
         }, 2.2);
         for (let i = 0; i < 4; i++) this.shock(W / 2, W * 0.32, { r0: 1, r1: 10, color: '#ff4a5a', width: 0.025, delay: 0.3 + i * 0.22, dur: 1 });
         break;
       }
+
     }
   }
 }

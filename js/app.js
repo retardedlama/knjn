@@ -232,6 +232,11 @@ function syncBoard() {
       if (!dests.has(m.from)) dests.set(m.from, []);
       dests.get(m.from).push(m.to);
     }
+  const G = S.mode === 'illegal' ? S.ill : null;
+  if (G) {
+    for (const e of G.exhausted) dests.delete(e.sq);
+    if (G.sandy && G.timeStop > 0) for (const k of [...dests.keys()]) if (k !== G.sandy) dests.delete(k);
+  }
   cg.set({
     fen,
     orientation: S.orientation,
@@ -1495,9 +1500,18 @@ function quizPanel() {
 // ---------------------------------------------------------------- illegal mode
 
 const ILL_MAX_ENERGY = 20;
+const PIECE_NAME = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+// chessground piece classes ("white knight"), used by the canvas effects to draw tinted copies
+const pieceCls = (chess, sq) => {
+  const q = sq && chess.get(sq);
+  return q ? `${q.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[q.type]}` : null;
+};
 const CAPTURE_ENERGY = { p: 1, n: 2, b: 2, r: 3, q: 4 };
 const illFen = () => fenAt(S.moves.length);
 let fxEngine = null;
+// powers whose animation winds up before the hit: Stockfish waits for the impact
+const FX_HOLD = { kamehameha: 1000, rasengan: 700, jajanken: 1000 };
+let fxHoldUntil = 0;
 const getFx = () =>
   fxEngine ||
   (fxEngine = new FxEngine($('boardWrap'), $('board'), () => S.orientation, () => {
@@ -1535,13 +1549,17 @@ const getFx = () =>
       marks: G.marks.map(f => f.sq),
       temps: G.temps.map(f => f.sq),
       banished: G.banished,
+      exhausted: G.exhausted.map(e => e.sq),
+      sandy: G.timeStop > 0 ? G.sandy : null,
+      sandyCls: G.timeStop > 0 && G.sandy ? pieceCls(c, G.sandy) : null,
+      sandyIdx: G.sandyN || 0,
       preview,
     };
   }));
 
 function leaveIllegal() {
   if (S.ill) S.ill = null;
-  $('boardWrap').classList.remove('fx-timestop');
+  $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
   renderAimBar();
   const i = S.moves.findIndex(m => m.power);
   if (i >= 0) {
@@ -1561,7 +1579,7 @@ function illStart() {
     color, c: color[0], level: S.illSetup.level, energy: 3, used: {}, cd: {}, over: null, result: null,
     thinking: false, target: null, timeStop: 0, last: null, startPly: S.ply, vision: null,
     frozen: [], shields: [], globalShield: 0, aura: 0, command: null, blind: 0,
-    burning: [], bombs: [], marks: [], temps: [], banished: [],
+    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], sandy: null, sandyN: 0,
   };
   S.orientation = color;
   progress.set('illLevel', S.illSetup.level);
@@ -1578,6 +1596,8 @@ function illRemap(moved = [], removed = [], converted = []) {
   G.shields = fix(G.shields);
   G.burning = fix(G.burning);
   G.marks = fix(G.marks);
+  G.exhausted = fix(G.exhausted);
+  if (G.sandy) G.sandy = removed.includes(G.sandy) || converted.includes(G.sandy) ? null : map.get(G.sandy) || G.sandy;
   G.temps = fix(G.temps);
 }
 
@@ -1598,24 +1618,39 @@ function illMove(m) {
     syncBoard();
     return;
   }
+  if (G.sandy && G.timeStop > 0 && m.from !== G.sandy) {
+    toast('Sandevistan: only the overclocked piece can move.');
+    syncBoard();
+    return;
+  }
+  const sandyMove = G.sandy && G.timeStop > 0;
   S.moves = S.moves.slice(0, S.ply).concat(m);
   S.ply = S.moves.length;
   playMoveSound(m);
   illRemap([[m.from, m.to], ...castleRookMove(m)], capturedSquare(m));
-  G.energy = Math.min(ILL_MAX_ENERGY, G.energy + 1 + (m.captured ? CAPTURE_ENERGY[m.captured] : 0));
+  if (sandyMove) {
+    // each overclocked move leaves afterimages in its own colour
+    getFx().afterimages(m.from, m.to, `${m.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[m.piece]}`, G.sandyN || 0);
+    G.sandyN = (G.sandyN || 0) + 1;
+  } else {
+    G.energy = Math.min(ILL_MAX_ENERGY, G.energy + 1 + (m.captured ? CAPTURE_ENERGY[m.captured] : 0));
+  }
   G.last = null;
   G.vision = null;
   if (G.timeStop > 0) {
     G.timeStop--;
     const ended = m.san.includes('+') || new Chess(m.after).isGameOver();
-    if (G.timeStop > 0 && !ended) {
+    // Sandevistan ends early if the overclocked piece has nowhere left to go
+    const stuck = G.sandy && !new Chess(swapTurn(m.after)).moves({ square: G.sandy }).length;
+    if (G.timeStop > 0 && !ended && !stuck) {
       S.moves.push({ san: '…', power: 'frozen', color: m.color === 'w' ? 'b' : 'w', before: m.after, after: swapTurn(m.after) });
       S.ply = S.moves.length;
       render();
       return;
     }
     G.timeStop = 0;
-    $('boardWrap').classList.remove('fx-timestop');
+    G.sandy = null;
+    $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
     if (m.san.includes('+')) toast('Time resumes: giving check ends it.');
   }
   if (!illCheckOver()) illEngineTurn();
@@ -1660,7 +1695,7 @@ function illEngineTurn() {
       illAfterEngine(triggered);
       illCheckOver();
       render();
-    }, Math.max(0, 450 - (Date.now() - started)));
+    }, Math.max(0, 450 - (Date.now() - started), fxHoldUntil - Date.now()));
   };
   if (G.blind > 0) {
     G.blind--;
@@ -1695,6 +1730,7 @@ function illAfterEngine(triggered) {
   G.frozen = tick(G.frozen);
   G.shields = tick(G.shields);
   G.marks = tick(G.marks);
+  G.exhausted = tick(G.exhausted);
   if (G.globalShield > 0) G.globalShield--;
   if (G.aura > 0) G.aura--;
   G.command = null;
@@ -1762,7 +1798,8 @@ function illCheckOver() {
   G.thinking = false;
   G.target = null;
   G.timeStop = 0;
-  $('boardWrap').classList.remove('fx-timestop');
+  G.sandy = null;
+  $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
   sound.done();
   banner(`<strong>${esc(G.over)}</strong>`);
   setTimeout(() => banner(null), 2600);
@@ -1783,7 +1820,8 @@ function illPowerState(p) {
   if (G.energy < p.cost) return { ok: false, why: `Needs ${p.cost}⚡` };
   const fen = illFen();
   if (fen.split(' ')[1] !== G.c || G.thinking || S.ply !== S.moves.length) return { ok: false, why: 'Your turn first' };
-  if ((p.key === 'timestop' || p.key === 'heaven') && G.timeStop > 0) return { ok: false, why: 'Active' };
+  if (G.sandy && G.timeStop > 0) return { ok: false, why: 'Sandevistan active' };
+  if ((p.key === 'timestop' || p.key === 'heaven' || p.key === 'sandevistan') && G.timeStop > 0) return { ok: false, why: 'Active' };
   if (p.key === 'rewind' && (S.moves.length - 2 < G.startPly || G.timeStop > 0)) return { ok: false, why: 'Nothing to rewind' };
   if (p.key === 'ger' && (!lastRealOpponentMove() || G.timeStop > 0)) return { ok: false, why: 'Nothing to undo' };
   if (p.key === 'flare' && G.blind > 0) return { ok: false, why: 'Active' };
@@ -1806,7 +1844,7 @@ function illActivate(key) {
     return;
   }
   sound.unlock();
-  G.target = { key, picks: [], preview: null };
+  G.target = { key, picks: [], preview: null, spend: p.cost };
   illComputePreview();
   render();
 }
@@ -1825,7 +1863,7 @@ function illComputePreview() {
     return;
   }
   const fen = illFen();
-  t.preview = applyPower(t.key, fen, G.c, t.picks);
+  t.preview = applyPower(t.key, fen, G.c, t.picks, { spend: t.spend });
   if (t.key === 'rewind' && S.moves.length >= 2) {
     const a = S.moves[S.moves.length - 1];
     const b = S.moves[S.moves.length - 2];
@@ -1867,7 +1905,7 @@ function illConfirm() {
   const t = G.target;
   if (t.picks.length < POWER[t.key].steps.length) return toast('Pick a target first.');
   if (!t.preview || t.preview.error) return toast((t.preview && t.preview.error) || 'Pick a target first.');
-  illResolve(t.key, t.picks.slice());
+  illResolve(t.key, t.picks.slice(), { spend: t.spend });
 }
 
 function renderAimBar() {
@@ -1892,31 +1930,72 @@ function renderAimBar() {
   else info = esc(t.preview ? t.preview.text.charAt(0).toUpperCase() + t.preview.text.slice(1) : '');
   const ready = !ask && t.preview && !t.preview.error;
   bar.style.setProperty('--sc', SERIES[p.series].color);
+  bar.classList.toggle('has-amt', !!p.scalable);
+  const spend = illSpend(p, t.spend);
+  const amount = p.scalable
+    ? `<div class="aim-amt" title="Energy to pour in">
+        <button data-aim="less" aria-label="Less energy" ${spend <= p.cost ? 'disabled' : ''}>−</button>
+        <span><b>${spend}⚡</b><i>${spend - 1} moves</i></span>
+        <button data-aim="more" aria-label="More energy" ${spend >= G.energy ? 'disabled' : ''}>+</button>
+      </div>`
+    : '';
   bar.innerHTML = `<div class="aim-info"><b>${esc(p.name)}</b><span>${info}</span></div>
-    <button class="aim-go" data-aim="go" ${ready ? '' : 'disabled'}>Activate ${p.cost}⚡</button>
+    ${amount}
+    <button class="aim-go" data-aim="go" ${ready ? '' : 'disabled'}>Activate ${spend}⚡</button>
     <button class="aim-x" data-aim="cancel" aria-label="Cancel">✕</button>`;
   bar.classList.remove('hidden');
 }
 
-function illResolve(key, picks) {
+// scalable powers (Sandevistan) let you pour in more than the base cost
+function illSpend(p, want) {
+  const G = S.ill;
+  return p.scalable ? Math.max(p.cost, Math.min(G.energy, want || p.cost)) : p.cost;
+}
+
+function illAdjustSpend(delta) {
+  const G = S.ill;
+  if (!G || !G.target) return;
+  const p = POWER[G.target.key];
+  if (!p.scalable) return;
+  G.target.spend = illSpend(p, (G.target.spend || p.cost) + delta);
+  illComputePreview();
+  renderAimBar();
+}
+
+function illResolve(key, picks, opts = {}) {
   const G = S.ill;
   const p = POWER[key];
   const fen = illFen();
-  const r = applyPower(key, fen, G.c, picks);
+  const spend = illSpend(p, opts.spend);
+  const r = applyPower(key, fen, G.c, picks, { spend });
   G.target = null;
   if (r.error) {
     toast(r.error);
     sound.bad();
     return render();
   }
-  G.energy = Math.min(ILL_MAX_ENERGY, G.energy - p.cost + (r.refund || 0));
+  G.energy = Math.min(ILL_MAX_ENERGY, G.energy - spend + (r.refund || 0));
   G.used[key] = (G.used[key] || 0) + 1;
   if (p.cd) G.cd[key] = p.cd;
   G.vision = null;
-  const fxData = { ...r, king: new Chess(fen).findPiece({ type: 'k', color: G.c })[0], color: G.c, freezeSq: (r.freeze || []).map(f => f.sq) };
+  const beforeBoard = new Chess(fen);
+  const fxData = {
+    ...r,
+    king: beforeBoard.findPiece({ type: 'k', color: G.c })[0],
+    color: G.c,
+    freezeSq: (r.freeze || []).map(f => f.sq),
+    pieceCls: pieceCls(beforeBoard, r.to),
+    victims: (r.removed || []).map(sq => {
+      const q = beforeBoard.get(sq);
+      return q && { sq, cls: `${q.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[q.type]}` };
+    }).filter(Boolean),
+  };
+  fxHoldUntil = FX_HOLD[key] ? Date.now() + FX_HOLD[key] : 0;
   if (r.extraMoves) {
     G.timeStop = r.extraMoves;
-    $('boardWrap').classList.add('fx-timestop');
+    G.sandy = r.sandy || null;
+    G.sandyN = 0;
+    $('boardWrap').classList.add(r.sandy ? 'fx-sandy' : 'fx-timestop');
   }
   if (r.undo === 'round') {
     S.moves = S.moves.slice(0, S.moves.length - 2);
@@ -1951,6 +2030,7 @@ function illResolve(key, picks) {
   if (r.mark) G.marks.push(r.mark);
   if (r.temp) G.temps.push(r.temp);
   if (r.banish) G.banished.push(r.banish);
+  if (r.exhaust) G.exhausted.push(r.exhaust);
   G.last = { key, text: r.text };
   if (r.observe) illObserve();
   getFx().power(key, fxData);
@@ -1966,7 +2046,8 @@ function illResolve(key, picks) {
         return render();
       }
       G.timeStop = 0;
-      $('boardWrap').classList.remove('fx-timestop');
+      G.sandy = null;
+      $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
     }
     illEngineTurn();
   }
@@ -2026,7 +2107,7 @@ function illegalPanel() {
           if (p.uses && !p.rules.some(r => /per game/i.test(r))) chips.push(p.uses === 1 ? 'Once per game' : `${p.uses} per game`);
           if (p.free) chips.push('Free action');
           return `<button class="power t${tier.id} ${active ? 'active' : ''} ${usedUp ? 'used' : ''}" data-power="${p.key}" style="--sc:${SERIES[p.series].color}" ${interactive && !st.ok && !active ? 'aria-disabled="true"' : ''}>
-            <span class="p-top"><b>${esc(p.name)}</b><span class="cost">${p.cost}⚡</span></span>
+            <span class="p-top"><b>${esc(p.name)}</b><span class="cost">${p.cost}${p.scalable ? '+' : ''}⚡</span></span>
             <span class="p-series">${esc(SERIES[p.series].name)}</span>
             <span class="p-desc">${esc(p.desc)}</span>
             <span class="p-rules">${chips.map(c => `<i>${esc(c)}</i>`).join('')}</span>
@@ -2060,6 +2141,7 @@ function illegalPanel() {
   if (G.over) status = `<div class="status"><span class="ic ${G.result === 'win' ? 'good' : G.result === 'loss' ? 'bad' : 'turn'}">${G.result === 'win' ? '✓' : G.result === 'loss' ? '✗' : '½'}</span>${esc(G.over)}</div>`;
   else if (G.target) status = `<div class="status"><span class="ic turn" style="background:${SERIES[POWER[G.target.key].series].color}">⚡</span>Aiming ${esc(POWER[G.target.key].name)}: check the preview, then Activate</div>`;
   else if (G.thinking) status = `<div class="status"><span class="ic turn ${G.c === 'w' ? 'b' : 'w'}"></span>Stockfish is thinking…</div>`;
+  else if (G.timeStop > 0 && G.sandy) status = `<div class="status"><span class="ic turn" style="background:#22e6b0">≫</span>Sandevistan: move the ${esc(PIECE_NAME[chess.get(G.sandy) ? chess.get(G.sandy).type : 'n'])} on ${G.sandy} (${G.timeStop} move${G.timeStop === 1 ? '' : 's'} left)</div>`;
   else if (G.timeStop > 0) status = `<div class="status"><span class="ic turn" style="background:#e0a321">⏸</span>Time is stopped: ${G.timeStop} move${G.timeStop === 1 ? '' : 's'} left</div>`;
   else status = `<div class="status"><span class="ic turn ${G.c}"></span>${myTurn ? `Your move${chess.inCheck() ? ' — you are in check!' : ''}` : 'Waiting…'}</div>`;
   const maxT = list => Math.max(...list.map(e => e.turns));
@@ -2075,6 +2157,7 @@ function illegalPanel() {
   if (G.banished.length) effects.push(`<span class="eff burn">Kamui ×${G.banished.length} · ${maxT(G.banished)}t</span>`);
   if (G.bombs.length) effects.push(`<span class="eff bomb">Spirit Bomb · ${maxT(G.bombs)}t</span>`);
   if (G.blind > 0) effects.push(`<span class="eff flare">Stockfish blinded</span>`);
+  if (G.exhausted.length) effects.push(`<span class="eff tired">Exhausted: ${G.exhausted.map(e => e.sq).join(', ')}</span>`);
   if (G.vision) effects.push(`<span class="eff silver">Future: green = your best move, red = Stockfish's reply</span>`);
   const last = G.last && G.last.text ? `<div class="feedback warn small"><b>${esc(POWER[G.last.key].name)}</b>: ${esc(G.last.text)}.</div>` : '';
   const energy = `<div class="energy"><span>Energy</span><div class="energy-bar">${Array.from({ length: ILL_MAX_ENERGY }, (_, i) => `<i class="${i < G.energy ? 'on' : ''}"></i>`).join('')}</div><b>${G.energy}⚡</b></div>`;
@@ -2336,6 +2419,8 @@ function bindEvents() {
     const b = e.target.closest('[data-aim]');
     if (!b) return;
     if (b.dataset.aim === 'go') illConfirm();
+    else if (b.dataset.aim === 'less') illAdjustSpend(-1);
+    else if (b.dataset.aim === 'more') illAdjustSpend(1);
     else illCancel();
   });
   $('btnLabels').onclick = toggleLabels;
@@ -2549,7 +2634,8 @@ function bindEvents() {
         G.thinking = false;
         G.target = null;
         G.timeStop = 0;
-        $('boardWrap').classList.remove('fx-timestop');
+        G.sandy = null;
+        $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
         return render();
       }
       case 'ill-new':

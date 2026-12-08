@@ -1,4 +1,4 @@
-// "Illegal" mode: 42 rule-breaking powers inspired by anime fights, balanced
+// "Illegal" mode: rule-breaking powers inspired by anime fights, balanced
 // by cost, cooldown, uses per game, range and which pieces they can affect.
 // Every power can be dry-run (applyPower is pure), so the app can preview
 // exactly what will happen before the player confirms.
@@ -9,8 +9,8 @@
 // are enforced by limiting Stockfish's candidate moves (UCI "searchmoves").
 //
 // Fan tribute: technique names reference JoJo's Bizarre Adventure, One Piece,
-// Jujutsu Kaisen, Dragon Ball, Naruto, Bleach, Death Note, Attack on Titan and
-// Code Geass. Not affiliated with their creators.
+// Jujutsu Kaisen, Dragon Ball, Naruto, Bleach, Death Note, Attack on Titan,
+// Code Geass, Demon Slayer, Hunter x Hunter and Cyberpunk: Edgerunners. Not affiliated with their creators.
 import { Chess } from '../vendor/chessjs/chess.js';
 
 const FILES = 'abcdefgh';
@@ -40,6 +40,9 @@ export const SERIES = {
   dn: { name: 'Death Note', color: '#9aa0a6' },
   aot: { name: 'Attack on Titan', color: '#b5894f' },
   geass: { name: 'Code Geass', color: '#e0213f' },
+  ds: { name: 'Demon Slayer', color: '#ffc02e' },
+  hxh: { name: 'Hunter x Hunter', color: '#3fbf5f' },
+  edge: { name: 'Edgerunners', color: '#22e6b0' },
 };
 
 export const TIERS = [
@@ -53,16 +56,14 @@ export const TIERS = [
 // free = doesn't use up your turn · steps = what you tap, in order
 export const POWERS = [
   // ---------- tier 1 · basic
-  { key: 'observe', tier: 1, name: 'Observation Haki', series: 'op', cost: 3, cd: 3, free: true, steps: [],
+  { key: 'observe', tier: 1, name: 'Observation Haki', series: 'op', cost: 3, cd: 2, free: true, steps: [],
     desc: 'See the future: shows the best move for you right now and the reply Stockfish is planning.', rules: ['Info only', 'Lasts until you move'] },
   { key: 'flashstep', tier: 1, name: 'Flash Step', series: 'bleach', cost: 3, cd: 3, steps: ['dest'],
-    desc: 'Your king dashes up to 2 squares in a straight line to an empty square.', rules: ['King only', 'Range 2', 'No captures', 'Can’t land in check'] },
-  { key: 'haki', tier: 1, name: 'Armament Haki', series: 'op', cost: 3, cd: 4, free: true, steps: ['own'],
-    desc: 'Harden one of your pieces: it can’t be captured for 2 turns.', rules: ['Not the queen', '2 turns'] },
+    desc: 'Your king dashes up to 3 squares in a straight line to an empty square.', rules: ['King only', 'Range 3', 'No captures', 'Can’t land in check'] },
   { key: 'ora', tier: 1, name: 'Ora Ora Rush', series: 'jojo', cost: 4, cd: 2, steps: ['own'],
     desc: 'A barrage of punches knocks every enemy pawn, knight and bishop next to your piece one square back.', rules: ['Pawns & minor pieces', 'Pawns knocked off the board are destroyed'] },
   { key: 'speech', tier: 1, name: 'Cursed Speech', series: 'jjk', cost: 4, cd: 3, steps: ['enemy'],
-    desc: '“Don’t move.” Freezes one enemy piece.', rules: ['Pawn/minor 3 turns', 'Rook 2 turns', 'Queen 1 turn'] },
+    desc: '“Don’t move.” Freezes one enemy piece.', rules: ['Queen 2 turns', 'Everything else 3 turns'] },
   { key: 'teleport', tier: 1, name: 'Instant Transmission', series: 'db', cost: 4, cd: 2, steps: ['own', 'dest'],
     desc: 'Teleport a pawn, knight, bishop or rook to an empty square nearby.', rules: ['Range 3', 'Not queen or king', 'Pawns can’t promote'] },
   { key: 'boogie', tier: 1, name: 'Boogie Woogie', series: 'jjk', cost: 5, cd: 3, steps: ['own', 'swap'],
@@ -79,25 +80,31 @@ export const POWERS = [
   { key: 'geass', tier: 2, name: 'Geass', series: 'geass', cost: 7, cd: 5, steps: ['enemy'],
     desc: '“Obey me.” Stockfish’s next move must be made with the piece you choose.', rules: ['1 turn', 'Fails if that piece can’t move'] },
   { key: 'infinity', tier: 2, name: 'Infinity', series: 'jjk', cost: 7, cd: 6, free: true, steps: [],
-    desc: 'Limitless: no enemy piece can move next to your king.', rules: ['2 turns'] },
-  { key: 'clone', tier: 2, name: 'Shadow Clone', series: 'naruto', cost: 7, cd: 6, steps: ['own', 'adjacent'],
-    desc: 'Make a copy of a knight or bishop next to it. The clone disappears after 4 turns.', rules: ['Knights & bishops', 'Temporary: 4 turns'] },
+    desc: 'Limitless: no enemy piece can move next to your king.', rules: ['3 turns'] },
+  { key: 'clone', tier: 2, name: 'Shadow Clone', series: 'naruto', cost: 7, cd: 5, steps: ['own', 'adjacent'],
+    desc: 'Make a copy of a knight or bishop next to it. The clone disappears after 6 turns.', rules: ['Knights & bishops', 'Temporary: 6 turns'] },
   { key: 'transfig', tier: 2, name: 'Idle Transfiguration', series: 'jjk', cost: 8, cd: 5, steps: ['enemy'],
     desc: 'Touch an enemy piece to reshape its soul one level down: rook → knight, knight or bishop → pawn.', rules: ['Touch range', 'Not the queen'] },
   { key: 'kamehameha', tier: 2, name: 'Kamehameha', series: 'db', cost: 8, cd: 4, steps: ['own', 'beam'],
     desc: 'A beam from your piece destroys the first enemy piece in a line. A queen survives but is blasted back.', rules: ['Blocked by your pieces', 'Queen: knocked back'] },
   { key: 'getsuga', tier: 2, name: 'Getsuga Tensho', series: 'bleach', cost: 8, cd: 5, steps: ['rank'],
-    desc: 'A crescent slash along a rank destroys up to 3 enemy pawns on it, nearest to where you aim.', rules: ['Pawns only', 'Max 3'] },
+    desc: 'A crescent slash along a rank destroys up to 3 enemy pawns, knights or bishops on it, nearest to where you aim.', rules: ['Pawns & minor pieces', 'Max 3'] },
   { key: 'killerqueen', tier: 2, name: 'Killer Queen', series: 'jojo', cost: 8, cd: 6, steps: ['enemy'],
     desc: 'Touch an enemy piece and turn it into a bomb: if it moves in the next 4 turns, it explodes.', rules: ['Touch range', 'Not the king', '4 turns'] },
   { key: 'titan', tier: 2, name: 'Titan Shift', series: 'aot', cost: 8, uses: 1, steps: ['own'],
-    desc: 'One of your pawns transforms into a rook.', rules: ['Pawn on your half', 'Once per game'] },
+    desc: 'One of your pawns transforms into a rook, and the blast of the transformation destroys enemy pawns next to it.', rules: ['Pawn on your half', 'Blast hits adjacent pawns', 'Once per game'] },
   { key: 'amaterasu', tier: 2, name: 'Amaterasu', series: 'naruto', cost: 9, cd: 5, uses: 2, steps: ['enemy'],
     desc: 'Black flames that never go out: the piece burns away after 3 turns, wherever it runs.', rules: ['Not the queen', 'Burns in 3 turns', '2 per game'] },
   { key: 'timestop', tier: 2, name: 'The World', series: 'jojo', cost: 9, uses: 1, free: true, steps: [],
     desc: 'Time stops: make two moves in a row.', rules: ['Can’t capture rooks or queens while time is stopped', 'Check ends it', 'Once per game'] },
   { key: 'domain', tier: 2, name: 'Infinite Void', series: 'jjk', cost: 10, uses: 1, steps: ['square'],
     desc: 'Domain Expansion: every enemy piece in the 3×3 area is frozen.', rules: ['3×3 area', '2 turns', 'Once per game'] },
+  { key: 'sandevistan', tier: 2, name: 'Sandevistan', series: 'edge', cost: 3, scalable: true, cd: 6, free: true, steps: ['own'],
+    desc: 'Overclock one piece: the world slows to a crawl and it moves again and again, leaving a trail of neon afterimages. 3⚡ buys 2 moves; every extra ⚡ you put in buys one more.', rules: ['From 3⚡: +1 move per extra ⚡', 'Knight, bishop or rook', 'That piece only', 'No energy while overclocked', 'Can’t capture rooks or queens', 'Check ends it'] },
+  { key: 'rasengan', tier: 2, name: 'Rasengan', series: 'naruto', cost: 8, cd: 4, steps: ['enemy'],
+    desc: 'A spinning sphere grinds an enemy piece next to yours into dust, and the blast pushes the enemy pieces around it one square away.', rules: ['Touch range', 'Not the queen', 'Pushes neighbours'] },
+  { key: 'thunderclap', tier: 2, name: 'Thunderclap and Flash', series: 'ds', cost: 8, cd: 5, steps: ['own', 'dest'],
+    desc: 'Thunder Breathing, First Form: a knight or bishop dashes in a straight line and cuts down the first enemy pawn, knight or bishop in its path.', rules: ['Knights & bishops', 'Any direction', 'Range 6', 'Path must be clear'] },
   // ---------- tier 3 · super
   { key: 'flare', tier: 3, name: 'Solar Flare', series: 'db', cost: 11, cd: 6, uses: 2, free: true, steps: [],
     desc: 'Blind Stockfish: its next move is a random legal move.', rules: ['1 turn', '2 per game'] },
@@ -125,13 +132,17 @@ export const POWERS = [
     desc: 'Return to zero: Stockfish’s last move never reaches reality, and it’s still your turn.', rules: ['Once per game'] },
   { key: 'conqueror', tier: 3, name: "Conqueror's Haki", series: 'op', cost: 15, uses: 1, steps: [],
     desc: 'Overwhelming will: every enemy piece except the king is paralysed. Only the king may move.', rules: ['1 turn', 'Once per game'] },
+  { key: 'shinra', tier: 3, name: 'Shinra Tensei', series: 'naruto', cost: 13, uses: 2, steps: [],
+    desc: 'Almighty Push: every enemy piece within 2 squares of your king is blasted one square away. Pieces pushed off the board are destroyed.', rules: ['Around your king (5×5)', 'Blocked pieces stay', '2 per game'] },
+  { key: 'jajanken', tier: 3, name: 'Jajanken: Rock', series: 'hxh', cost: 14, uses: 1, steps: ['own', 'enemy'],
+    desc: '“First comes rock!” One of your pieces smashes an enemy piece next to it, even the queen. Your piece is exhausted and can’t move next turn.', rules: ['Touch range', 'Anything but the king', 'Exhausted 1 turn', 'Once per game'] },
   // ---------- tier 4 · ultimate
   { key: 'purple', tier: 4, name: 'Hollow Purple', series: 'jjk', cost: 16, uses: 1, steps: ['own', 'ray'],
     desc: 'Red and blue merge into imaginary mass: a beam erases every piece in a line.', rules: ['Hits your pieces too', 'Kings survive', 'Once per game'] },
   { key: 'spiritbomb', tier: 4, name: 'Spirit Bomb', series: 'db', cost: 16, uses: 1, steps: ['square'],
     desc: 'Gather energy above a square. 3 turns later it falls and erases everything in the 3×3 area.', rules: ['Hits your pieces too', 'Lands in 3 turns', 'Once per game'] },
   { key: 'ultra', tier: 4, name: 'Ultra Instinct', series: 'db', cost: 17, uses: 1, free: true, steps: [],
-    desc: 'Your body moves on its own: none of your pieces can be captured.', rules: ['2 turns', 'Once per game'] },
+    desc: 'Your body moves on its own: none of your pieces can be captured.', rules: ['3 turns', 'Once per game'] },
   { key: 'heaven', tier: 4, name: 'Made in Heaven', series: 'jojo', cost: 18, uses: 1, free: true, steps: [],
     desc: 'Time accelerates: make three moves in a row.', rules: ['Can’t capture rooks or queens while it lasts', 'Check ends it', 'Once per game'] },
   { key: 'rumbling', tier: 4, name: 'The Rumbling', series: 'aot', cost: 18, uses: 1, steps: [],
@@ -229,6 +240,17 @@ function swapPartners(chess, a) {
     if (b.type === 'p' && !pawnOk(a)) return false;
     return true;
   });
+}
+
+function dashes(chess, from, color) {
+  const out = [];
+  for (const [dx, dy] of DIRS8) {
+    const ray = rayFrom(from, dx, dy, 6);
+    const i = ray.findIndex(s => at(chess, s));
+    if (i < 0) continue;
+    if (isEnemy(chess, ray[i], color, LIGHT)) out.push({ target: ray[i], path: ray.slice(0, i + 1) });
+  }
+  return out;
 }
 
 function touching(chess, sq, color) {
@@ -363,7 +385,7 @@ function rawTargets(key, fen, color, picks = []) {
   switch (key) {
     case 'flashstep': {
       const k = kingOf(chess, color);
-      return DIRS8.flatMap(([dx, dy]) => rayFrom(k, dx, dy, 2)).filter(s => {
+      return DIRS8.flatMap(([dx, dy]) => rayFrom(k, dx, dy, 3)).filter(s => {
         if (at(chess, s)) return false;
         const c = new Chess(fen);
         const kq = c.get(k);
@@ -372,8 +394,6 @@ function rawTargets(key, fen, color, picks = []) {
         return !exposed(c.fen(), color);
       });
     }
-    case 'haki':
-      return ownType(['p', 'n', 'b', 'r']);
     case 'ora':
       return own.filter(s => pushes(chess, s, color).length);
     case 'speech':
@@ -409,7 +429,7 @@ function rawTargets(key, fen, color, picks = []) {
       if (step === 'own') return own.filter(s => at(chess, s).type !== 'k' && beams(chess, s, color).length);
       return beams(chess, picks[0], color).map(b => b.target);
     case 'getsuga':
-      return ALL.filter(s => ALL.some(e => e[1] === s[1] && isEnemy(chess, e, color, ['p'])));
+      return ALL.filter(s => ALL.some(e => e[1] === s[1] && isEnemy(chess, e, color, LIGHT)));
     case 'killerqueen':
       return enemy(NOT_QUEEN.concat('q')).filter(s => touching(chess, s, color));
     case 'titan':
@@ -435,6 +455,18 @@ function rawTargets(key, fen, color, picks = []) {
       });
     case 'spiritbomb':
       return ALL.filter(s => area(s, 1).some(a => isEnemy(chess, a, color)));
+    case 'sandevistan': {
+      const movers = new Set(chess.moves({ verbose: true }).map(m => m.from));
+      return ownType(['n', 'b', 'r']).filter(s => movers.has(s));
+    }
+    case 'rasengan':
+      return enemy(NOT_QUEEN).filter(s => touching(chess, s, color));
+    case 'thunderclap':
+      if (step === 'own') return ownType(['n', 'b']).filter(s => dashes(chess, s, color).length);
+      return dashes(chess, picks[0], color).map(d => d.target);
+    case 'jajanken':
+      if (step === 'own') return own.filter(s => at(chess, s).type !== 'k' && around(s).some(a => isEnemy(chess, a, color)));
+      return around(picks[0]).filter(a => isEnemy(chess, a, color));
     default:
       return [];
   }
@@ -461,6 +493,8 @@ export function usable(key, fen, color) {
       return quakeMoves(chess, color).length > 0;
     case 'rumbling':
       return ALL.some(s => isEnemy(chess, s, color, ['p']));
+    case 'shinra':
+      return area(kingOf(chess, color), 2).some(s => isEnemy(chess, s, color));
     case 'conqueror':
     case 'tsukuyomi':
       return ALL.some(s => isEnemy(chess, s, color));
@@ -477,7 +511,7 @@ export function usable(key, fen, color) {
  *   freeze:[{sq,turns}], shields:[{sq,turns}], globalShield, aura, command,
  *   temp, burn, bomb, mark, banish, blind, extraMoves, refund, undo, observe, text }
  */
-export function applyPower(key, fen, color, picks = []) {
+export function applyPower(key, fen, color, picks = [], opts = {}) {
   const chess = new Chess(fen);
   const r = { keepTurn: false, removed: [], moved: [], converted: [], transformed: [], area: [], freeze: [], shields: [], text: '' };
   const pName = sq => NAME[chess.get(sq).type];
@@ -485,11 +519,9 @@ export function applyPower(key, fen, color, picks = []) {
   switch (key) {
     case 'observe':
       return free({ observe: true, text: 'you see the next moves' });
-    case 'haki':
-      return free({ to: picks[0], area: [picks[0]], shields: [{ sq: picks[0], turns: 2, kind: 'haki' }], text: `the ${pName(picks[0])} on ${picks[0]} is hardened for 2 turns` });
     case 'infinity': {
       const k = kingOf(chess, color);
-      return free({ to: k, area: around(k), aura: 2, text: 'nothing can approach your king for 2 turns' });
+      return free({ to: k, area: around(k), aura: 3, text: 'nothing can approach your king for 3 turns' });
     }
     case 'susanoo': {
       const k = kingOf(chess, color);
@@ -498,7 +530,7 @@ export function applyPower(key, fen, color, picks = []) {
     }
     case 'ultra': {
       const own = ALL.filter(s => isOwn(chess, s, color));
-      return free({ area: own, globalShield: 2, text: 'none of your pieces can be captured for 2 turns' });
+      return free({ area: own, globalShield: 3, text: 'none of your pieces can be captured for 3 turns' });
     }
     case 'flare':
       return free({ blind: 1, text: 'Stockfish is blinded: its next move is random' });
@@ -538,7 +570,7 @@ export function applyPower(key, fen, color, picks = []) {
     case 'speech': {
       r.to = picks[0];
       const t = chess.get(r.to).type;
-      const turns = t === 'q' ? 1 : t === 'r' ? 2 : 3;
+      const turns = t === 'q' ? 2 : 3;
       r.freeze = [{ sq: r.to, turns, kind: 'speech' }];
       r.area = [r.to];
       r.text = `the ${NAME[t]} on ${r.to} can’t move for ${turns} turn${turns === 1 ? '' : 's'}`;
@@ -606,9 +638,9 @@ export function applyPower(key, fen, color, picks = []) {
       [r.from, r.to] = picks;
       const q = chess.get(r.from);
       chess.put({ type: q.type, color }, r.to);
-      r.temp = { sq: r.to, turns: 4 };
+      r.temp = { sq: r.to, turns: 6 };
       r.area = [r.to];
-      r.text = `a clone of the ${NAME[q.type]} appeared on ${r.to} for 4 turns`;
+      r.text = `a clone of the ${NAME[q.type]} appeared on ${r.to} for 6 turns`;
       break;
     }
     case 'transfig': {
@@ -647,9 +679,9 @@ export function applyPower(key, fen, color, picks = []) {
       r.to = picks[0];
       const rank = picks[0][1];
       r.area = ALL.filter(s => s[1] === rank);
-      const pawns = ALL.filter(s => s[1] === rank && isEnemy(chess, s, color, ['p'])).sort((a, b) => Math.abs(fx(a) - fx(picks[0])) - Math.abs(fx(b) - fx(picks[0])));
-      r.removed = removeSafely(chess, pawns.slice(0, 3), color);
-      r.text = `${r.removed.length} pawn${r.removed.length === 1 ? '' : 's'} cut down`;
+      const hit = ALL.filter(s => s[1] === rank && isEnemy(chess, s, color, LIGHT)).sort((a, b) => Math.abs(fx(a) - fx(picks[0])) - Math.abs(fx(b) - fx(picks[0])));
+      r.removed = removeSafely(chess, hit.slice(0, 3), color);
+      r.text = `${r.removed.length} piece${r.removed.length === 1 ? '' : 's'} cut down`;
       break;
     }
     case 'killerqueen':
@@ -668,7 +700,11 @@ export function applyPower(key, fen, color, picks = []) {
       chess.put({ type: into, color }, r.to);
       r.transformed = [r.to];
       r.area = [r.to];
-      r.text = `the ${NAME[q.type]} on ${r.to} became a ${NAME[into]}`;
+      if (key === 'titan') {
+        r.area = area(r.to, 1);
+        r.removed = removeSafely(chess, around(r.to).filter(s => isEnemy(chess, s, color, ['p'])), color);
+      }
+      r.text = `the ${NAME[q.type]} on ${r.to} became a ${NAME[into]}${r.removed.length ? ` and the blast crushed ${r.removed.length} pawn${r.removed.length === 1 ? '' : 's'}` : ''}`;
       break;
     }
     case 'amaterasu':
@@ -802,6 +838,75 @@ export function applyPower(key, fen, color, picks = []) {
       r.area = area(r.to, 2);
       r.removed = removeSafely(chess, r.area, color);
       r.text = `${r.removed.length} pieces were sliced apart`;
+      break;
+    }
+    case 'sandevistan': {
+      // 3⚡ = 2 moves, and every extra ⚡ spent is one more move
+      const moves = Math.max(3, opts.spend || 3) - 1;
+      return free({ to: picks[0], area: [picks[0]], extraMoves: moves, sandy: picks[0], text: `the ${pName(picks[0])} on ${picks[0]} is overclocked: ${moves} moves in a row` });
+    }
+    case 'rasengan': {
+      r.to = picks[0];
+      const name = pName(r.to);
+      r.removed = removeSafely(chess, [r.to], color);
+      if (!r.removed.length) return { error: 'That would leave your king in check.' };
+      // the blast pushes neighbours away from the impact
+      for (const s of around(r.to)) {
+        const q = at(chess, s);
+        if (!q || q.color === color || q.type === 'k') continue;
+        const dest = sqAt(fx(s) * 2 - fx(r.to), ry(s) * 2 - ry(r.to));
+        if (!dest || at(chess, dest) || (q.type === 'p' && !pawnOk(dest))) continue;
+        chess.remove(s);
+        chess.put(q, dest);
+        r.moved.push([s, dest]);
+      }
+      r.area = area(r.to, 1);
+      r.text = `the ${name} on ${r.to} was ground to dust${r.moved.length ? ` and ${r.moved.length} piece${r.moved.length === 1 ? ' was' : 's were'} blown back` : ''}`;
+      break;
+    }
+    case 'thunderclap': {
+      r.from = picks[0];
+      const dash = dashes(chess, r.from, color).find(d => d.target === picks[1]);
+      r.to = dash.target;
+      const q = chess.get(r.from);
+      const victim = chess.get(r.to);
+      chess.remove(r.from);
+      chess.remove(r.to);
+      chess.put(q, r.to);
+      r.moved.push([r.from, r.to]);
+      r.removed.push(r.to);
+      r.area = dash.path;
+      r.text = `the ${NAME[q.type]} flashed to ${r.to} and cut down the ${NAME[victim.type]}`;
+      break;
+    }
+    case 'shinra': {
+      const k = kingOf(chess, color);
+      r.to = k;
+      r.area = area(k, 2);
+      const list = r.area.filter(s => isEnemy(chess, s, color)).sort((a, b) => dist(b, k) - dist(a, k));
+      for (const s of list) {
+        const q = at(chess, s);
+        const dest = sqAt(fx(s) + Math.sign(fx(s) - fx(k)), ry(s) + Math.sign(ry(s) - ry(k)));
+        if (!dest || (q.type === 'p' && !pawnOk(dest) && !at(chess, dest))) {
+          r.removed.push(...removeSafely(chess, [s], color));
+        } else if (!at(chess, dest)) {
+          chess.remove(s);
+          chess.put(q, dest);
+          r.moved.push([s, dest]);
+        }
+      }
+      r.hits = list;
+      r.text = `${r.moved.length} piece${r.moved.length === 1 ? '' : 's'} blasted away${r.removed.length ? `, ${r.removed.length} destroyed` : ''}`;
+      break;
+    }
+    case 'jajanken': {
+      [r.from, r.to] = picks;
+      const name = pName(r.to);
+      r.removed = removeSafely(chess, [r.to], color);
+      if (!r.removed.length) return { error: 'That would leave your king in check.' };
+      r.exhaust = { sq: r.from, turns: 2 };
+      r.area = [r.from, r.to];
+      r.text = `ROCK! the ${name} on ${r.to} was smashed; your ${pName(r.from)} is exhausted for a turn`;
       break;
     }
     default:

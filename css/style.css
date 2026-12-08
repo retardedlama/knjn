@@ -467,6 +467,9 @@ details[open] > summary::before { content: "▾ "; }
 .energy-bar i:nth-child(5n) { margin-right: 2px; }
 .energy-bar i.on { background: linear-gradient(180deg, #ffe066, #f5a518); box-shadow: 0 0 6px rgba(245, 197, 24, 0.6); }
 .board-wrap.fx-timestop #board { filter: grayscale(1) sepia(0.35) contrast(1.05); transition: filter 0.4s; }
+/* Sandevistan: the world slows down and turns blue; the trail colours are drawn on the canvas */
+.board-wrap.fx-sandy #board { filter: grayscale(1) sepia(0.7) hue-rotate(178deg) saturate(2.6) brightness(0.9) contrast(1.08); transition: filter 0.4s; }
+#board piece.fx-ghost { pointer-events: none; z-index: 3; will-change: opacity, transform; }
 .board-wrap.fx-shake { animation: shake 0.45s; }
 /* anime impact frames: one inverted high-contrast frame, then a stark B&W frame */
 .board-wrap #board.fx-impact { filter: invert(1) grayscale(1) contrast(3); }
@@ -486,6 +489,20 @@ details[open] > summary::before { content: "▾ "; }
 .aim-err { color: #ff7b7b !important; font-weight: 700; }
 .aim-go { flex: none; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 800; color: #fff; background: var(--sc); white-space: nowrap; }
 .aim-go:disabled { opacity: 0.4; cursor: default; }
+.aim-amt { flex: none; display: flex; align-items: center; gap: 4px; }
+.aim-amt button { width: 32px; height: 36px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 18px; font-weight: 800; }
+.aim-amt button:disabled { opacity: 0.3; }
+.aim-amt span { display: flex; flex-direction: column; align-items: center; min-width: 46px; line-height: 1.1; }
+.aim-amt b { color: var(--sc); font-size: 14px; }
+.aim-amt i { font-style: normal; font-size: 10.5px; color: #cfcac4; white-space: nowrap; }
+/* narrow screens: the description gets the first row, the energy picker and buttons the second */
+@media (max-width: 560px) {
+  .aim-bar.has-amt { flex-wrap: wrap; row-gap: 8px; }
+  .aim-bar.has-amt .aim-info { flex: 1 1 calc(100% - 48px); }
+  .aim-bar.has-amt .aim-x { order: 1; }
+  .aim-bar.has-amt .aim-amt { order: 2; }
+  .aim-bar.has-amt .aim-go { order: 3; flex: 1; }
+}
 .aim-x { flex: none; width: 36px; height: 36px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.1); color: #fff; font-size: 16px; }
 .p-rules { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
 .p-rules i { font-style: normal; font-size: 10.5px; line-height: 1.3; padding: 1px 6px; border-radius: 8px; background: rgba(255, 255, 255, 0.07); color: var(--font); border: 1px solid var(--border); }
@@ -504,6 +521,7 @@ body.light .p-rules i { background: rgba(0, 0, 0, 0.04); }
 .eff.burn { background: rgba(138, 28, 255, 0.2); color: #c79bff; }
 .eff.bomb { background: rgba(127, 196, 255, 0.2); color: #9fd6ff; }
 .eff.flare { background: rgba(255, 250, 210, 0.2); color: #fff3b0; }
+.eff.tired { background: rgba(191, 227, 255, 0.15); color: #bfe3ff; }
 /* power effects (drawn over the board) */
 .fx-layer { position: absolute; inset: 0; z-index: 12; pointer-events: none; overflow: hidden; border-radius: 2px; }
 .fx { position: absolute; pointer-events: none; }
