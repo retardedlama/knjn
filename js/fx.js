@@ -33,8 +33,9 @@ if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D
 }
 
 // Sandevistan (Edgerunners): the afterimage trail runs through the spectrum, one colour
-// per overclocked step, in deep tones: green, gold, orange, crimson, magenta, violet, teal
-export const SANDY_COLORS = ['#00a35c', '#c7a200', '#cc5600', '#b3002d', '#a0108a', '#5a1ab5', '#00809f'];
+// per overclocked step. No greens: the board turns green, so the trail uses the colours
+// that stand out against it: amber, orange, red, magenta, violet, blue
+export const SANDY_COLORS = ['#ffb000', '#ff6a00', '#f0203a', '#e0209a', '#9b3dff', '#2f6dff'];
 
 export class FxEngine {
   constructor(wrap, board, orientation, state) {
