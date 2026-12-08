@@ -10,7 +10,8 @@
 //
 // Fan tribute: technique names reference JoJo's Bizarre Adventure, One Piece,
 // Jujutsu Kaisen, Dragon Ball, Naruto, Bleach, Death Note, Attack on Titan,
-// Code Geass, Demon Slayer, Hunter x Hunter and Cyberpunk: Edgerunners. Not affiliated with their creators.
+// Code Geass, Demon Slayer, Hunter x Hunter, Cyberpunk: Edgerunners, Mob Psycho 100, Re:Zero,
+// Fullmetal Alchemist and Solo Leveling. Not affiliated with their creators.
 import { Chess } from '../vendor/chessjs/chess.js';
 
 const FILES = 'abcdefgh';
@@ -43,6 +44,10 @@ export const SERIES = {
   ds: { name: 'Demon Slayer', color: '#ffc02e' },
   hxh: { name: 'Hunter x Hunter', color: '#3fbf5f' },
   edge: { name: 'Edgerunners', color: '#22e6b0' },
+  mob: { name: 'Mob Psycho 100', color: '#ff4fd8' },
+  rezero: { name: 'Re:Zero', color: '#a55cff' },
+  fma: { name: 'Fullmetal Alchemist', color: '#38c8ff' },
+  sl: { name: 'Solo Leveling', color: '#4c63ff' },
 };
 
 export const TIERS = [
@@ -99,6 +104,14 @@ export const POWERS = [
     desc: 'Overclock a pawn: the world slows to a crawl and it dashes one square at a time in any direction, like a king, leaving a trail of afterimages. 3⚡ starts it with 1 step; every extra ⚡ you put in adds one more. Plan the whole path square by square, then Confirm and it dashes through in one go.', rules: ['3⚡ = 1 step, +1 step per extra ⚡', 'Pawns only', 'Steps like a king', 'Plan the path, then Confirm', 'Not onto its own back rank', 'No energy while overclocked', 'Can’t capture rooks or queens', 'Promotion or check ends it'] },
   { key: 'rasengan', tier: 2, name: 'Rasengan', series: 'naruto', cost: 8, cd: 4, steps: ['enemy'],
     desc: 'A spinning sphere grinds an enemy piece next to yours into dust, and the blast pushes the enemy pieces around it one square away.', rules: ['Touch range', 'Not the queen', 'Pushes neighbours'] },
+  { key: 'shambles', tier: 2, name: 'Room: Shambles', series: 'op', cost: 7, cd: 4, steps: ['enemy', 'swap2'],
+    desc: 'Open a Room and rearrange the enemy: two enemy pieces within 3 squares of each other trade places.', rules: ['Two enemy pieces', 'Within 3 squares', 'Not the king', 'Different kinds'] },
+  { key: 'psycho', tier: 2, name: 'Psychokinesis', series: 'mob', cost: 7, cd: 4, steps: ['enemy', 'dest'],
+    desc: 'Lift an enemy piece with your mind and drop it on any empty square up to 2 squares away.', rules: ['Pawns, knights, bishops, rooks', 'Range 2', 'Empty squares only'] },
+  { key: 'chain', tier: 2, name: 'Judgment Chain', series: 'hxh', cost: 6, cd: 4, steps: ['enemy'],
+    desc: 'Bind an enemy piece with a chain of judgment: if it captures anything in the next 5 turns, the chain kills it right after.', rules: ['Any piece but the king', 'Lasts 5 turns', 'Triggers on a capture'] },
+  { key: 'alchemy', tier: 2, name: 'Equivalent Exchange', series: 'fma', cost: 9, cd: 5, steps: ['own', 'trade'],
+    desc: 'Clap and transmute: one of your pieces is given up to destroy an enemy piece of equal value anywhere on the board.', rules: ['Equal value only', 'Knight = bishop', 'Any distance', 'Not kings'] },
   { key: 'thunderclap', tier: 2, name: 'Thunderclap and Flash', series: 'ds', cost: 8, cd: 5, steps: ['own', 'dest'],
     desc: 'Thunder Breathing, First Form: a knight or bishop dashes in a straight line and cuts down the first enemy pawn, knight or bishop in its path.', rules: ['Knights & bishops', 'Any direction', 'Range 6', 'Path must be clear'] },
   // ---------- tier 3 · super
@@ -132,6 +145,10 @@ export const POWERS = [
     desc: 'Almighty Push: every enemy piece within 2 squares of your king is blasted one square away. Pieces pushed off the board are destroyed.', rules: ['Around your king (5×5)', 'Blocked pieces stay', '2 per game'] },
   { key: 'jajanken', tier: 3, name: 'Jajanken: Rock', series: 'hxh', cost: 14, uses: 1, steps: ['own', 'enemy'],
     desc: '“First comes rock!” One of your pieces smashes an enemy piece next to it, even the queen. Your piece is exhausted and can’t move next turn.', rules: ['Touch range', 'Anything but the king', 'Exhausted 1 turn', 'Once per game'] },
+  { key: 'arise', tier: 3, name: 'Arise', series: 'sl', cost: 12, cd: 6, steps: ['shadow'],
+    desc: 'The last enemy piece you captured rises from its shadow as your soldier, next to where it fell. The shadow fades after 6 turns.', rules: ['Last piece you captured', 'Next to where it fell', 'Lasts 6 turns', 'Each fallen piece rises once'] },
+  { key: 'rbd', tier: 3, name: 'Return by Death', series: 'rezero', cost: 12, uses: 1, free: true, steps: [],
+    desc: 'Set a checkpoint in time. If you are checkmated in the next 10 turns, you return to this exact moment instead.', rules: ['Once per game', 'Lasts 10 turns', 'Only checkmate triggers it', 'Free action'] },
   // ---------- tier 4 · ultimate
   { key: 'purple', tier: 4, name: 'Hollow Purple', series: 'jjk', cost: 16, uses: 1, steps: ['own', 'ray'],
     desc: 'Red and blue merge into imaginary mass: a beam erases every piece in a line.', rules: ['Hits your pieces too', 'Kings survive', 'Once per game'] },
@@ -150,6 +167,15 @@ export const POWERS = [
 ];
 
 export const POWER = Object.fromEntries(POWERS.map(p => [p.key, p]));
+
+// game history some powers need: `fallen` = the last enemy piece you captured that hasn't
+// risen yet ({ type, sq })
+let HIST = { fallen: null };
+export function setHistory(h) {
+  HIST = { fallen: null, ...h };
+}
+
+const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
 // ---------------------------------------------------------------- helpers
 
@@ -221,6 +247,31 @@ function dashes(chess, from, color) {
     if (isEnemy(chess, ray[i], color, LIGHT)) out.push({ target: ray[i], path: ray.slice(0, i + 1) });
   }
   return out;
+}
+
+// Shambles: enemy pieces near `a` it can trade places with
+function shamblesPartners(chess, a) {
+  const pa = at(chess, a);
+  return area(a, 3).filter(s => {
+    const b = at(chess, s);
+    if (!b || s === a || b.color !== pa.color || b.type === 'k' || b.type === pa.type) return false;
+    if (pa.type === 'p' && !pawnOk(s)) return false;
+    if (b.type === 'p' && !pawnOk(a)) return false;
+    return true;
+  });
+}
+
+// Psychokinesis: empty squares within 2 an enemy piece can be dropped on
+function psychoDrops(chess, from) {
+  const q = at(chess, from);
+  return area(from, 2).filter(s => s !== from && !at(chess, s) && !(q.type === 'p' && !pawnOk(s)));
+}
+
+// Arise: where the fallen piece can rise (its square, or next to it)
+function shadowSquares(chess) {
+  const f = HIST.fallen;
+  if (!f) return [];
+  return area(f.sq, 1).filter(s => !at(chess, s) && !(f.type === 'p' && !pawnOk(s)));
 }
 
 function touching(chess, sq, color) {
@@ -357,7 +408,7 @@ function validate(newFen, color) {
  */
 const targetCache = new Map();
 export function targets(key, fen, color, picks = []) {
-  const id = [key, fen, color, ...picks].join('|');
+  const id = [key, fen, color, ...picks, key === 'arise' ? JSON.stringify(HIST.fallen) : ''].join('|');
   if (targetCache.has(id)) return targetCache.get(id);
   const steps = POWER[key].steps.length;
   const works = list => {
@@ -459,6 +510,21 @@ function rawTargets(key, fen, color, picks = []) {
     case 'jajanken':
       if (step === 'own') return own.filter(s => at(chess, s).type !== 'k' && around(s).some(a => isEnemy(chess, a, color)));
       return around(picks[0]).filter(a => isEnemy(chess, a, color));
+    case 'shambles':
+      if (step === 'enemy') return enemy(['p', 'n', 'b', 'r', 'q']).filter(s => shamblesPartners(chess, s).length);
+      return shamblesPartners(chess, picks[0]);
+    case 'psycho':
+      if (step === 'enemy') return enemy(NOT_QUEEN).filter(s => psychoDrops(chess, s).length);
+      return psychoDrops(chess, picks[0]);
+    case 'chain':
+      return enemy(['p', 'n', 'b', 'r', 'q']);
+    case 'alchemy': {
+      const worth = sq => VALUE[at(chess, sq).type];
+      if (step === 'own') return own.filter(s => at(chess, s).type !== 'k' && enemy(['p', 'n', 'b', 'r', 'q']).some(e => worth(e) === worth(s)));
+      return enemy(['p', 'n', 'b', 'r', 'q']).filter(e => worth(e) === worth(picks[0]));
+    }
+    case 'arise':
+      return shadowSquares(chess);
     default:
       return [];
   }
@@ -476,6 +542,7 @@ export function usable(key, fen, color) {
     case 'flare':
     case 'infinity':
     case 'ultra':
+    case 'rbd':
       return true;
     case 'susanoo':
       return around(kingOf(chess, color)).some(s => isOwn(chess, s, color) && at(chess, s).type !== 'k');
@@ -534,6 +601,8 @@ export function applyPower(key, fen, color, picks = [], opts = {}) {
       return free({ undo: 'round', text: 'time rewound one round' });
     case 'ger':
       return free({ undo: 'opponent', text: 'Stockfish’s last move returned to zero' });
+    case 'rbd':
+      return free({ checkpoint: 10, area: [kingOf(chess, color)], to: kingOf(chess, color), text: 'a checkpoint is set: if you are checkmated in the next 10 turns, you return here' });
 
     case 'flashstep': {
       const k = kingOf(chess, color);
@@ -872,6 +941,58 @@ export function applyPower(key, fen, color, picks = [], opts = {}) {
       }
       r.hits = list;
       r.text = `${r.moved.length} piece${r.moved.length === 1 ? '' : 's'} blasted away${r.removed.length ? `, ${r.removed.length} destroyed` : ''}`;
+      break;
+    }
+    case 'shambles': {
+      [r.from, r.to] = picks;
+      const a = chess.get(r.from);
+      const b = chess.get(r.to);
+      chess.remove(r.from);
+      chess.remove(r.to);
+      chess.put(a, r.to);
+      chess.put(b, r.from);
+      r.moved = [[r.from, r.to], [r.to, r.from]];
+      r.area = [r.from, r.to];
+      r.text = `Shambles: the enemy ${NAME[a.type]} and ${NAME[b.type]} traded places`;
+      break;
+    }
+    case 'psycho': {
+      [r.from, r.to] = picks;
+      const q = chess.get(r.from);
+      chess.remove(r.from);
+      chess.put(q, r.to);
+      r.moved = [[r.from, r.to]];
+      r.area = [r.from, r.to];
+      r.text = `the enemy ${NAME[q.type]} was lifted from ${r.from} and dropped on ${r.to}`;
+      break;
+    }
+    case 'chain':
+      r.to = picks[0];
+      r.chain = { sq: picks[0], turns: 5 };
+      r.area = [picks[0]];
+      r.text = `the ${pName(picks[0])} on ${picks[0]} is chained: if it captures in the next 5 turns, it dies`;
+      break;
+    case 'alchemy': {
+      [r.from, r.to] = picks;
+      const mine = pName(r.from);
+      const theirs = pName(r.to);
+      chess.remove(r.from);
+      chess.remove(r.to);
+      r.removed = [r.from, r.to];
+      r.area = [r.from, r.to];
+      r.text = `your ${mine} on ${r.from} was traded for the ${theirs} on ${r.to}`;
+      break;
+    }
+    case 'arise': {
+      const f = HIST.fallen;
+      if (!f) return { error: 'No fallen piece to raise.' };
+      r.to = picks[0];
+      r.from = f.sq;
+      chess.put({ type: f.type, color }, r.to);
+      r.temp = { sq: r.to, turns: 6, kind: 'shadow' };
+      r.arise = f;
+      r.area = [r.to];
+      r.text = `the fallen ${NAME[f.type]} rose from the shadows on ${r.to} for 6 turns`;
       break;
     }
     case 'jajanken': {

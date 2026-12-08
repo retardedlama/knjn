@@ -8,7 +8,7 @@ import { progress, MASTERY_LABELS } from './progress.js';
 import { sound } from './sound.js';
 import { CLASSES, CLASS_ORDER, classifyMove, glyphIcon, boardGlyph } from './classify.js';
 import { explainLabel } from './reasons.js';
-import { POWERS, POWER, SERIES, TIERS, targets as powerTargets, usable as powerUsable, applyPower, swapTurn, sandySteps, restrictedMoves, resolveDelayed, legalUcis, aroundSquares } from './powers.js';
+import { POWERS, POWER, SERIES, TIERS, targets as rawTargets, usable as rawUsable, applyPower as rawApply, setHistory, swapTurn, sandySteps, restrictedMoves, resolveDelayed, legalUcis, aroundSquares } from './powers.js';
 import { FxEngine } from './fx.js';
 
 const $ = id => document.getElementById(id);
@@ -898,7 +898,62 @@ function refreshVerdicts() {
 
 // ---------------------------------------------------------------- render
 
+// ---- the London System: whoever plays it has their queen and rooks struck by lightning.
+// In games (Play, Illegal, Explore) the pieces are really destroyed; in the guided modes
+// (Learn, Practice, Quiz) they're struck and scorched but stay, so the lesson still works.
+const LONDON_DESTROY = new Set(['play', 'illegal', 'explore']);
+
+// does the move at `ply` complete the London? White opened 1.d4 and brings the dark-squared
+// bishop to f4 within its first four moves, without playing c4 first
+function londonAt(ply) {
+  const m = S.moves[ply - 1];
+  if (!m || m.power || m.color !== 'w' || m.piece !== 'b' || m.from !== 'c1' || m.to !== 'f4') return false;
+  const white = S.moves.slice(0, ply).filter(x => !x.power && x.color === 'w');
+  if (white.length > 4 || !white[0] || white[0].from !== 'd2' || white[0].to !== 'd4') return false;
+  return !white.some(x => x.from === 'c2' && x.to === 'c4');
+}
+
+function londonCheck() {
+  if (S.ply > 0 && londonAt(S.ply) && !S.moves[S.ply - 1].london) londonStrike(S.ply);
+}
+
+function londonStrike(ply) {
+  const m = S.moves[ply - 1];
+  m.london = 'struck';
+  const c = new Chess(m.after);
+  const targets = [];
+  for (const row of c.board()) for (const q of row) if (q && q.color === 'w' && (q.type === 'q' || q.type === 'r')) targets.push(q.square);
+  if (!targets.length) return;
+  const victims = targets.map(sq => ({ sq, cls: pieceCls(c, sq) }));
+  let removed = [];
+  if (LONDON_DESTROY.has(S.mode) && ply === S.moves.length) {
+    for (const sq of targets) {
+      const q = c.get(sq);
+      c.remove(sq);
+      // never leave White's king open to capture
+      const probe = c.fen().split(' ');
+      probe[1] = 'w';
+      if (new Chess(probe.join(' ')).inCheck()) c.put(q, sq);
+      else removed.push(sq);
+    }
+    const parts = c.fen().split(' ');
+    parts[2] = parts[2].replace(/[KQ]/g, '') || '-';
+    try {
+      new Chess(parts.join(' '));
+      m.after = parts.join(' ');
+      m.londonRemoved = removed;
+      if (S.mode === 'illegal' && S.ill) illRemap([], removed);
+    } catch (e) {
+      removed = [];
+    }
+  }
+  getFx().power('london', { squares: targets, victims: victims.filter(v => removed.includes(v.sq)), destroy: removed.length > 0 });
+  targets.forEach((_, i) => sound.thunder(0.35 + i * 0.32));
+  toast(removed.length ? '⚡ The London System. The sky has judged you: queen and rooks struck down.' : '⚡ The London System. The sky strikes your queen and rooks.');
+}
+
 function render() {
+  londonCheck();
   syncBoard();
   renderTitle();
   renderMoves();
@@ -1425,6 +1480,7 @@ function gameMove(m) {
   S.moves = S.moves.slice(0, S.ply).concat(m);
   S.ply = S.moves.length;
   playMoveSound(m);
+  londonCheck();
   if (!checkGameOver()) engineTurn();
   render();
 }
@@ -1467,8 +1523,9 @@ function engineTurn() {
 
 function checkGameOver() {
   const G = S.play;
-  const c = new Chess();
-  for (const m of S.moves) c.move(m.san);
+  let c = new Chess();
+  if (S.moves.some(m => m.london && m.londonRemoved && m.londonRemoved.length)) c = new Chess(fenAt(S.moves.length));
+  else for (const m of S.moves) c.move(m.san);
   if (!c.isGameOver()) return false;
   if (c.isCheckmate()) {
     const loser = c.turn() === 'w' ? 'white' : 'black';
@@ -1616,7 +1673,29 @@ const CAPTURE_ENERGY = { p: 1, n: 2, b: 2, r: 3, q: 4 };
 const illFen = () => fenAt(S.moves.length);
 let fxEngine = null;
 // powers whose animation winds up before the hit: Stockfish waits for the impact
-const FX_HOLD = { kamehameha: 1000, rasengan: 700, jajanken: 1000 };
+// Arise needs the last enemy piece you captured (that hasn't risen yet)
+function illFallen() {
+  const G = S.ill;
+  if (!G) return null;
+  for (let i = S.moves.length - 1; i >= (G.startPly || 0); i--) {
+    const m = S.moves[i];
+    if (!m || m.power || m.color !== G.c || !m.captured) continue;
+    const sq = capturedSquare(m)[0];
+    const id = `${i}:${sq}:${m.captured}`;
+    if ((G.risen || []).includes(id)) return null;
+    return { type: m.captured, sq, id };
+  }
+  return null;
+}
+const withHistory = fn => (...a) => {
+  setHistory({ fallen: illFallen() });
+  return fn(...a);
+};
+const powerTargets = withHistory(rawTargets);
+const powerUsable = withHistory(rawUsable);
+const applyPower = withHistory(rawApply);
+
+const FX_HOLD = { kamehameha: 1000, rasengan: 700, jajanken: 1000, alchemy: 900, shambles: 700, psycho: 800, arise: 700 };
 let fxHoldUntil = 0;
 const getFx = () =>
   fxEngine ||
@@ -1653,7 +1732,10 @@ const getFx = () =>
       bombs: G.bombs,
       aura: G.aura > 0 ? c.findPiece({ type: 'k', color: G.c })[0] : null,
       marks: G.marks.map(f => f.sq),
-      temps: G.temps.map(f => f.sq),
+      temps: G.temps.filter(f => f.kind !== 'shadow').map(f => f.sq),
+      shadows: G.temps.filter(f => f.kind === 'shadow').map(f => f.sq),
+      chains: (G.chains || []).map(f => f.sq),
+      checkpoint: G.checkpoint ? c.findPiece({ type: 'k', color: G.c })[0] : null,
       banished: G.banished,
       exhausted: G.exhausted.map(e => e.sq),
       sandy: G.timeStop > 0 && G.sandy ? (sandyPlanning(G) ? sandyPlanSq(G) : G.sandy) : null,
@@ -1687,7 +1769,7 @@ function illStart() {
     color, c: color[0], level: S.illSetup.level, energy: 3, used: {}, cd: {}, over: null, result: null,
     thinking: false, target: null, timeStop: 0, last: null, startPly: S.ply, vision: null,
     frozen: [], shields: [], globalShield: 0, aura: 0, command: null, blind: 0,
-    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], sandy: null, sandyN: 0, sandyTrail: [], sandyPlan: [], sandyRun: false,
+    burning: [], bombs: [], marks: [], temps: [], banished: [], exhausted: [], chains: [], risen: [], checkpoint: null, sandy: null, sandyN: 0, sandyTrail: [], sandyPlan: [], sandyRun: false,
   };
   S.orientation = color;
   progress.set('illLevel', S.illSetup.level);
@@ -1705,6 +1787,7 @@ function illRemap(moved = [], removed = [], converted = []) {
   G.burning = fix(G.burning);
   G.marks = fix(G.marks);
   G.exhausted = fix(G.exhausted);
+  G.chains = fix(G.chains || []);
   if (G.sandy) G.sandy = removed.includes(G.sandy) || converted.includes(G.sandy) ? null : map.get(G.sandy) || G.sandy;
   G.temps = fix(G.temps);
 }
@@ -1746,6 +1829,7 @@ function illMove(m) {
   S.ply = S.moves.length;
   playMoveSound(m);
   illRemap([[m.from, m.to], ...castleRookMove(m)], capturedSquare(m));
+  londonCheck();
   if (sandyMove) {
     // each step leaves a run of afterimage frames along its path, in the next colour of the palette
     const step = { from: m.from, to: m.to, cls: `${m.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[m.piece]}`, idx: G.sandyN || 0 };
@@ -1803,14 +1887,16 @@ function illEngineTurn() {
       G.thinking = false;
       const m = moveFromUci(fen, best);
       let triggered = null;
+      let judged = null;
       if (m) {
         if (G.marks.some(x => x.sq === m.from)) triggered = m.to;
+        if (m.captured && (G.chains || []).some(x => x.sq === m.from)) judged = m.to;
         S.moves = S.moves.concat(m);
         S.ply = S.moves.length;
         playMoveSound(m);
         illRemap([[m.from, m.to], ...castleRookMove(m)], capturedSquare(m));
       }
-      illAfterEngine(triggered);
+      illAfterEngine(triggered, judged);
       illCheckOver();
       render();
     }, Math.max(0, 450 - (Date.now() - started), fxHoldUntil - Date.now()));
@@ -1826,7 +1912,7 @@ function illEngineTurn() {
 }
 
 // After each Stockfish move: timers tick, cooldowns recover, delayed effects land.
-function illAfterEngine(triggered) {
+function illAfterEngine(triggered, judged) {
   const G = S.ill;
   const tick = list => list.map(e => ({ ...e, turns: e.turns - 1 })).filter(e => e.turns > 0);
   const land = (kind, data) => {
@@ -1844,6 +1930,20 @@ function illAfterEngine(triggered) {
       sound.capture();
       G.last = { key: 'killerqueen', text: `the bomb on ${triggered} exploded` };
     }
+  }
+  if (judged) {
+    G.chains = G.chains.filter(x => x.sq !== judged);
+    const res = land('burn', { sq: judged });
+    if (res.removed.length) {
+      getFx().power('chain-judge', { to: judged });
+      sound.capture();
+      G.last = { key: 'chain', text: `the chained piece captured on ${judged}, and the chain killed it` };
+    }
+  }
+  G.chains = tick(G.chains || []);
+  if (G.checkpoint && --G.checkpoint.turns <= 0) {
+    G.checkpoint = null;
+    G.last = { key: 'rbd', text: 'the Return by Death checkpoint faded' };
   }
   G.frozen = tick(G.frozen);
   G.shields = tick(G.shields);
@@ -1906,6 +2006,20 @@ function illCheckOver() {
   const G = S.ill;
   const c = new Chess(illFen());
   if (!c.isGameOver()) return false;
+  if (c.isCheckmate() && c.turn() === G.c && G.checkpoint) {
+    // Return by Death: you died, so time returns to the checkpoint
+    const snap = JSON.parse(G.checkpoint.snap);
+    S.moves = snap.moves;
+    S.ply = snap.ply;
+    Object.assign(G, snap.G, { checkpoint: null, over: null, result: null, thinking: false, target: null });
+    G.last = { key: 'rbd', text: 'you were checkmated… and woke up back at the checkpoint' };
+    $('boardWrap').classList.remove('fx-timestop', 'fx-sandy');
+    if (G.timeStop > 0) $('boardWrap').classList.add(G.sandy ? 'fx-sandy' : 'fx-timestop');
+    getFx().power('rbd-return', { king: new Chess(illFen()).findPiece({ type: 'k', color: G.c })[0] });
+    sound.done();
+    toast('Return by Death: you died and came back to the checkpoint.');
+    return true;
+  }
   if (c.isCheckmate()) {
     G.result = c.turn() === G.c ? 'loss' : 'win';
     G.over = G.result === 'win' ? 'Checkmate — you win! Totally illegal, totally deserved.' : 'Checkmate — Stockfish wins, even against your powers.';
@@ -2041,6 +2155,7 @@ function renderAimBar() {
     own: 'Tap one of your pieces', dest: 'Tap where it goes', swap: 'Tap the piece to swap with', pull: 'Tap the enemy piece to drag',
     enemy: 'Tap an enemy piece', adjacent: 'Tap the square for the clone', beam: 'Tap the enemy piece to fire at', rank: 'Tap a square on the rank to slash',
     square: 'Tap the centre of the area', ray: 'Tap a square in the direction to fire',
+    swap2: 'Tap the enemy piece to trade places with', trade: 'Tap an enemy piece of equal value', shadow: 'Tap where the shadow rises',
   }[step];
   let info;
   if (ask) info = ask;
@@ -2123,6 +2238,12 @@ function illResolve(key, picks, opts = {}) {
     color: G.c,
     freezeSq: (r.freeze || []).map(f => f.sq),
     pieceCls: pieceCls(beforeBoard, r.to),
+    fromCls: pieceCls(beforeBoard, r.from),
+    seriesColor: SERIES[p.series].color,
+    holdMs: FX_HOLD[key] || 0,
+    afterCls: r.fen && r.to ? pieceCls(new Chess(r.fen), r.to) : null,
+    // every piece before the power, for effects that react to the whole board
+    board: beforeBoard.board().flat().filter(Boolean).map(q => ({ sq: q.square, color: q.color, cls: `${q.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[q.type]}` })),
     victims: (r.removed || []).map(sq => {
       const q = beforeBoard.get(sq);
       return q && { sq, cls: `${q.color === 'w' ? 'white' : 'black'} ${PIECE_NAME[q.type]}` };
@@ -2170,9 +2291,17 @@ function illResolve(key, picks, opts = {}) {
   if (r.bomb) G.bombs.push(r.bomb);
   if (r.mark) G.marks.push(r.mark);
   if (r.temp) G.temps.push(r.temp);
+  if (r.chain) G.chains = (G.chains || []).filter(c => c.sq !== r.chain.sq).concat(r.chain);
+  if (r.arise) G.risen = (G.risen || []).concat(r.arise.id);
   if (r.banish) G.banished.push(r.banish);
   if (r.exhaust) G.exhausted.push(r.exhaust);
   G.last = { key, text: r.text };
+  if (r.checkpoint) {
+    // Return by Death: remember this exact moment
+    G.checkpoint = null;
+    const snap = JSON.stringify({ moves: S.moves, ply: S.ply, G: { ...G, target: null, thinking: false, checkpoint: null } });
+    G.checkpoint = { turns: r.checkpoint, snap };
+  }
   if (r.observe) illObserve();
   getFx().power(key, fxData);
   if (r.removed && r.removed.length) sound.capture();
@@ -2293,7 +2422,12 @@ function illegalPanel() {
   if (G.command) effects.push(`<span class="eff geass">Geass on ${G.command}</span>`);
   if (G.burning.length) effects.push(`<span class="eff burn">Burning ×${G.burning.length} · ${maxT(G.burning)}t</span>`);
   if (G.marks.length) effects.push(`<span class="eff kq">Bombs ×${G.marks.length} · ${maxT(G.marks)}t</span>`);
-  if (G.temps.length) effects.push(`<span class="eff silver">Clones ×${G.temps.length} · ${maxT(G.temps)}t</span>`);
+  const clones = G.temps.filter(t => t.kind !== 'shadow');
+  const shadows = G.temps.filter(t => t.kind === 'shadow');
+  if (clones.length) effects.push(`<span class="eff silver">Clones ×${clones.length} · ${maxT(clones)}t</span>`);
+  if (shadows.length) effects.push(`<span class="eff shadow">Shadows ×${shadows.length} · ${maxT(shadows)}t</span>`);
+  if ((G.chains || []).length) effects.push(`<span class="eff chain">Chained ×${G.chains.length} · ${maxT(G.chains)}t</span>`);
+  if (G.checkpoint) effects.push(`<span class="eff rbd">Checkpoint · ${G.checkpoint.turns}t</span>`);
   if (G.banished.length) effects.push(`<span class="eff burn">Kamui ×${G.banished.length} · ${maxT(G.banished)}t</span>`);
   if (G.bombs.length) effects.push(`<span class="eff bomb">Spirit Bomb · ${maxT(G.bombs)}t</span>`);
   if (G.blind > 0) effects.push(`<span class="eff flare">Stockfish blinded</span>`);

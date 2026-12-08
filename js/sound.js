@@ -77,6 +77,13 @@ export const sound = {
   bad() {
     if (enabled) tone(0, 180, 0.25, 'sawtooth', 0.06);
   },
+  thunder(t = 0) {
+    if (!enabled) return;
+    knock(t, 3200, 1.4, 0.06);
+    knock(t + 0.01, 900, 2.2, 0.25);
+    knock(t + 0.03, 110, 4.5, 1.6);
+    knock(t + 0.25, 70, 3.5, 1.4);
+  },
   done() {
     if (!enabled) return;
     [523, 659, 784, 1047].forEach((f, i) => tone(i * 0.09, f, 0.25, 'sine', 0.09));
