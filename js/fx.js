@@ -237,6 +237,22 @@ export class FxEngine {
           ctx.restore();
           break;
         }
+        case 'star': {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          for (let i = 0; i < 8; i++) {
+            const r = i % 2 ? size * 0.25 : size;
+            const ang = (i / 8) * TAU;
+            ctx.lineTo(Math.cos(ang) * r, Math.sin(ang) * r);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+          break;
+        }
         case 'petal': {
           ctx.save();
           ctx.translate(p.x, p.y);
@@ -621,6 +637,60 @@ export class FxEngine {
     d.style.setProperty('--y', (at ? at.y : this.w / 2) + 'px');
     layer.appendChild(d);
     setTimeout(() => d.remove(), 1300);
+  }
+
+  // original-style helpers (used by Ora Ora Rush)
+  burst(x, y, colors, n = 24, speed = 1, opts = {}) {
+    const s = this.s;
+    for (let i = 0; i < n; i++) {
+      const a = rand(0, TAU);
+      const v = rand(0.4, 1) * s * 6 * speed;
+      this.particle({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, drag: 4, life: rand(0.35, 0.8) * (opts.life || 1),
+        size: rand(0.05, 0.12) * s * (opts.scale || 1), color: pick(colors), shape: opts.shape || (i % 3 ? 'glow' : 'spark'), delay: opts.delay || 0,
+      });
+    }
+  }
+
+  ring(x, y, { r0 = 0.2, r1 = 2, dur = 0.6, color = '#fff', width = 0.08, delay = 0 } = {}) {
+    const s = this.s;
+    this.add((ctx, t, k) => {
+      const r = (r0 + (r1 - r0) * ease.out(k)) * s;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 1 - k;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1, width * s * (1 - k * 0.6));
+      ctx.shadowColor = color;
+      ctx.shadowBlur = s * 0.3;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.stroke();
+    }, dur, delay);
+  }
+
+  fist(ctx, x, y, size, ang, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    const s = size;
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(20,10,40,.9)';
+    ctx.lineWidth = Math.max(1, s * 0.06);
+    ctx.beginPath();
+    ctx.roundRect(-s * 0.55, -s * 0.42, s * 0.9, s * 0.84, s * 0.22);
+    ctx.fill();
+    ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.arc(s * 0.38, -s * 0.31 + i * s * 0.21, s * 0.13, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.05, s * 0.36, s * 0.3, s * 0.13, 0.2, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- detailed drawings
@@ -1450,49 +1520,39 @@ export class FxEngine {
       }
 
       case 'ora': {
+        // the original Ora Ora Rush: a barrage of purple fists
         const from = P(d.from);
         const hits = (d.hits && d.hits.length ? d.hits : [d.from]).map(P);
-        this.speedLines(from.x, from.y, { dur: 0.9, color: 'rgba(200,180,255,0.75)', n: 36, inner: 1.2 });
-        for (let wave = 0; wave < 18; wave++) {
+        let i = 0;
+        for (let wave = 0; wave < 16; wave++) {
           for (const h of hits) {
-            const delay = wave * 0.04 + rand(0, 0.02);
-            const sx = from.x + rand(-0.35, 0.35) * s;
-            const sy = from.y + rand(-0.35, 0.35) * s;
-            const tx = h.x + rand(-0.22, 0.22) * s;
-            const ty = h.y + rand(-0.22, 0.22) * s;
-            // each punch is a thick tapered comet streak slamming into the target
+            const delay = wave * 0.045 + rand(0, 0.03);
+            const sx = from.x + rand(-0.4, 0.4) * s;
+            const sy = from.y + rand(-0.4, 0.4) * s;
+            const tx = h.x + rand(-0.25, 0.25) * s;
+            const ty = h.y + rand(-0.25, 0.25) * s;
+            const ang = Math.atan2(ty - sy, tx - sx);
+            const color = i++ % 2 ? '#8f6cff' : '#b49bff';
             this.add((ctx, t, k) => {
-              const e = ease.expo(k);
-              const hx = sx + (tx - sx) * e;
-              const hy = sy + (ty - sy) * e;
-              const tailK = Math.max(0, e - 0.45);
-              const qx = sx + (tx - sx) * tailK;
-              const qy = sy + (ty - sy) * tailK;
-              const ang = Math.atan2(ty - sy, tx - sx);
-              const w = s * 0.16;
-              ctx.globalCompositeOperation = 'lighter';
-              ctx.globalAlpha = k < 0.8 ? 1 : 1 - (k - 0.8) / 0.2;
-              const g = ctx.createLinearGradient(qx, qy, hx, hy);
-              g.addColorStop(0, 'rgba(140,100,255,0)');
-              g.addColorStop(0.7, 'rgba(170,140,255,0.8)');
-              g.addColorStop(1, '#ffffff');
-              ctx.fillStyle = g;
+              const e = ease.out(k);
+              const x = sx + (tx - sx) * e;
+              const y = sy + (ty - sy) * e;
+              ctx.globalAlpha = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+              ctx.strokeStyle = 'rgba(200,180,255,0.5)';
+              ctx.lineWidth = s * 0.12;
               ctx.beginPath();
-              ctx.moveTo(qx, qy);
-              ctx.lineTo(hx - Math.sin(ang) * w, hy + Math.cos(ang) * w);
-              ctx.arc(hx, hy, w, ang + Math.PI / 2, ang - Math.PI / 2, true);
-              ctx.closePath();
-              ctx.fill();
-            }, 0.14, delay);
-            if (wave % 2 === 0) this.starburst(tx, ty, { r: rand(0.35, 0.55), color: pick(['#ffe14d', '#c6b0ff']), points: 7, dur: 0.18, delay: delay + 0.12 });
+              ctx.moveTo(sx + (tx - sx) * Math.max(0, e - 0.35), sy + (ty - sy) * Math.max(0, e - 0.35));
+              ctx.lineTo(x, y);
+              ctx.stroke();
+              this.fist(ctx, x, y, s * 0.42, ang, color);
+            }, 0.18, delay);
+            if (wave % 3 === 0) this.burst(tx, ty, ['#ffe14d', '#ffffff'], 5, 0.7, { delay: delay + 0.15, shape: 'star', scale: 1.4 });
           }
         }
         setTimeout(() => {
-          this.impact(true);
           hits.forEach(h => {
-            this.starburst(h.x, h.y, { r: 1.1, color: '#ffe14d', points: 12, dur: 0.35 });
-            this.shock(h.x, h.y, { r1: 1.8, color: '#e8dcff', width: 0.05 });
-            this.sparks(h.x, h.y, ['#ffe14d', '#ffffff', '#b49bff'], 18, 1.2);
+            this.ring(h.x, h.y, { r1: 1.6, color: '#ffe14d' });
+            this.burst(h.x, h.y, ['#ffe14d', '#ffffff', '#b49bff'], 18, 1.2);
           });
           this.shake();
         }, 760);
